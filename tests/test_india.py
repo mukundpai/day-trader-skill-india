@@ -133,6 +133,12 @@ class Symbols(unittest.TestCase):
         self.assertEqual(scan.to_yahoo("BRK.B"), "BRK-B")   # US share classes still work
         self.assertEqual(scan.from_yahoo("BRK-B"), "BRK.B")
 
+    def test_ampersand_is_encoded_in_query_strings(self):
+        # live run: an unencoded & in M&M.NS cut the spark batch in two and lost 10 symbols
+        path = scan.spark_path(["MARUTI.NS", "M&M.NS", "SBIN.NS"], "3mo", "1d")
+        self.assertIn("symbols=MARUTI.NS,M%26M.NS,SBIN.NS&range=3mo", path)
+        self.assertIn("s=M%26M.NS&", news.YAHOO % __import__("urllib.parse").parse.quote("M&M.NS", safe=""))
+
     def test_spark_answer_keeps_the_dash(self):
         doc = {"spark": {"result": [{"symbol": "BAJAJ-AUTO.NS", "response": [
             {"timestamp": [1], "indicators": {"quote": [{"close": [1.0]}]}}]}]}}
