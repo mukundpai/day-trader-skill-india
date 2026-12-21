@@ -156,8 +156,8 @@ margin or short positions.
 
 ## India (NSE)
 
-Start from `config.india.example.json`: `"market": "IN"`, a Rs 1,00,000 budget, Rs 1,000 max loss
-a trade, Rs 3,000 a day, whole shares only (India has no fractional shares), flat by 15:15 and
+Start from `config.india.example.json`: `"market": "IN"`, a Rs 15,000 budget, Rs 500 max loss
+a trade, Rs 1,000 a day (two losing trades end the day), Rs 12,000 an order, whole shares only (India has no fractional shares), flat by 15:15 and
 `"broker": "kite"`. The `*_usd` keys keep their names but hold rupees in India mode. Amounts
 print as rupees in Indian digit grouping (Rs 1,00,000).
 

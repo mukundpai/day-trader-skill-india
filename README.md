@@ -44,7 +44,8 @@ What changes in India mode:
 Set it up:
 
 1. Install the skills as below, then copy `trader-budget/config.india.example.json` to
-   `trader/config.json` and set your budget.
+   `trader/config.json`. It starts small: a Rs 15,000 budget, Rs 500 max loss a trade, Rs 1,000
+   a day, paper only. Without a config the defaults assume a Rs 1,00,000 account.
 2. `python3 trader-scanner/scan.py universe` writes the Nifty 50 to `trader/universe.txt`
    (`--index banknifty` for the 14 Bank Nifty stocks, or any file with one `SYMBOL.NS` a line).
 3. The day: `scan.py daily` before 9:15, `scan.py orb` after 9:35, then `/trader-entry
