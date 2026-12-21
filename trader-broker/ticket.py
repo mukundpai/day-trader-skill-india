@@ -244,8 +244,13 @@ def manual_lines(order, broker):
 
 
 def _today_records(state, today):
-    return [r for r in (state or {}).get("orders", [])
-            if r.get("date") == today and r.get("status") in ("approved", "placed", "filled")]
+    """Today's taken orders, one per order: the latest record for each (a yes, then "placed",
+    is one trade, not two)."""
+    latest_by = {}
+    for r in (state or {}).get("orders", []):
+        if r.get("date") == today:
+            latest_by[r.get("fingerprint") or id(r)] = r
+    return [r for r in latest_by.values() if r.get("status") in ("approved", "placed", "filled")]
 
 
 def daily_sheet(orders, cfg, risk, state, today):

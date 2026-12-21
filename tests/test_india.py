@@ -40,6 +40,7 @@ ticket = load_india("trader-broker", "ticket")
 news = load_india("trader-news", "news")
 facts = load_india("trader-analyst", "facts")
 deals = load("trader-pelosi", "deals")
+dash = load_india("trader-broker", "dashboard")
 ALL = (alerts, scan, entry, exit_, tm, size, check, ticket, news)
 
 
@@ -252,6 +253,28 @@ class Pipeline(unittest.TestCase):
         self.assertIn("target     1266.80", out)
         self.assertIn("at risk    \u20b9436.60 if the stop fills at 1252.00", out)
         self.assertIn("reward     \u20b9436.60 at the target, 1.0 : 1", out)
+
+        # the dashboard reads the same files: steps done, the trade, its odds, the capital
+        d = dash.collect("trader", ticket.parse_now("2026-12-18 09:43"), prices=False)
+        self.assertEqual((d["tz"], d["today"], d["trading_day"]), ("IST", "2026-12-18", True))
+        done = {s["key"]: s["done"] for s in d["steps"]}
+        self.assertTrue(done["entry"] and done["exit"] and done["size"] and done["risk"])
+        self.assertFalse(done["place"])
+        t = d["trades"][0]
+        self.assertEqual((t["symbol"], t["qty"], t["stop"], t["target"], t["verdict"]),
+                         ("RELIANCE.NS", 59.0, 1252.0, 1266.8, "PASS"))
+        self.assertEqual(t["risk"], 436.6)
+        self.assertEqual(d["clock"], {"open": 555, "first": 570, "last": 885, "flat": 915, "close": 930})
+        html = dash.page(d, False)
+        self.assertIn("RELIANCE.NS", html)
+        self.assertNotIn("__DATA__", html)
+        run(ticket, ["approve", "--index", "1", "--reply", "yes, buy 59 RELIANCE.NS", "--now", "2026-12-18 09:44"])
+        run(ticket, ["result", "--index", "1", "--status", "placed", "--now", "2026-12-18 09:45"])
+        d = dash.collect("trader", ticket.parse_now("2026-12-18 09:46"), prices=False)
+        self.assertEqual((d["capital"]["taken"], d["capital"]["at_risk"]), (1, 436.6))  # a yes + placed = 1 trade
+        self.assertTrue({s["key"]: s["done"] for s in d["steps"]}["place"])
+        code, out, _ = run(ticket, ["sheet", "--now", "2026-12-18 09:46"])
+        self.assertIn("taken today: 1 trade | \u20b9436.60 at risk", out)
 
         self.config({"market": "IN", "budget": 100000, "broker": "kite"})
         code, out, _ = run(ticket, ["show", "--now", "2026-12-18 09:42"])

@@ -218,6 +218,20 @@ python3 "${CLAUDE_SKILL_DIR}/ticket.py" show           # one ticket per trade, i
   entry, stop-loss, target, capital used and its share of the budget, rupees at risk at the
   stop against the per-trade limit, rupees at the target and the reward:risk, the risk check's
   PASS or BLOCK, and **SKIP IT** with the reason for a blocked one. Show it as it is.
+- **The dashboard** (`dashboard.py`): when the user asks to see their day, "open my
+  dashboard", "show the dashboard", or wants it visual, start it from their trading folder and
+  give them the link:
+
+  ```bash
+  python3 "${CLAUDE_SKILL_DIR}/dashboard.py" serve --open    # http://127.0.0.1:8765, live
+  python3 "${CLAUDE_SKILL_DIR}/dashboard.py" build           # a snapshot: trader/dashboard.html
+  ```
+
+  It shows the NSE clock and the current phase, the eight steps (from the files in `trader/`
+  dated today), each trade on a stop / entry / target ladder with the live price, rupees at risk
+  and reward, the risk check, the Time Machine's odds, the capital and daily-limit meters, the
+  watchlist, alerts and today's log. It only reads, listens on 127.0.0.1 only, and refreshes
+  every 15 seconds. Run `serve` in the background so the chat stays free.
 - **How to place it** (from `show`): an intraday order in the Groww app (market or the limit
   price), then the stop-loss and target once it fills. If the app offers a stop-loss and target
   on the intraday order, use them; otherwise the user places the stop-loss sell and

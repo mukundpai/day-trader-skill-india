@@ -61,6 +61,26 @@ Then in Claude: `/trader-entry RELIANCE.NS`, `/trader-exit`, `/trader-timemachin
 `/trader-budget`, `/trader-risk`, `/trader-broker`. Always write the `.NS`: a bare `RELIANCE` is a
 US ticker that does not exist.
 
+## The dashboard
+
+Your whole trading day on one live screen: where the NSE clock is and what to do now, the eight
+steps of a trade (done ones go green, the next one pulses), each trade to place by hand with its
+stop-loss, entry and target on a price ladder and the live price moving along it, the rupees at
+risk and the reward, the Time Machine's odds, your capital and today's loss limit as meters, the
+scanner's watchlist, your alerts and today's log.
+
+<p align="center"><img src=".github/assets/dashboard.png" alt="The dashboard: the NSE day timeline with a now marker, the eight-step roadmap, a RELIANCE.NS trade on a stop-entry-target ladder with the live price, the Time Machine odds bar, and the capital meters" width="100%"></p>
+
+Run it from your trading folder and leave it open beside the Groww app:
+
+```bash
+python3 trader-broker/dashboard.py serve --open    # http://127.0.0.1:8765, refreshes every 15 seconds
+```
+
+Or just ask Claude: "open my dashboard". It only reads your `trader/` files and listens on your own
+computer (127.0.0.1); it never places or sends an order. Prices are Yahoo's, delayed.
+`dashboard.py build` writes a one-off snapshot to `trader/dashboard.html` instead.
+
 ## Your day, by hand
 
 You set your capital once, in `trader/config.json`. Each day, Claude does the homework and hands
@@ -72,7 +92,7 @@ you one sheet; you place the trades yourself in the Groww app.
 | before 9:15 | "scan the Nifty 50" | stocks with a setup, and their news |
 | 9:30 to 14:45 | "check RELIANCE.NS" | the entry trigger, the stop-loss and the target |
 | when it triggers | "size it and check it" | shares, capital used, rupees at risk, PASS or BLOCK |
-| then | "show today's sheet" | `ticket.py sheet`: the trade sheet below |
+| then | "show today's sheet" / "open my dashboard" | `ticket.py sheet`: the trade sheet below, or the live dashboard |
 | after a fill | "bought 8 at 1259.40" | logged; today's risk and trades left update |
 | 15:15 | | the alert to close everything (intraday) |
 
@@ -440,12 +460,12 @@ trader-timemachine/ SKILL.md, timemachine.py
 trader-risk/        SKILL.md, check.py
 trader-budget/      SKILL.md, size.py, config.example.json, config.india.example.json,
                     targets.example.json
-trader-broker/      SKILL.md, ticket.py, claude_desktop_config.example.json
+trader-broker/      SKILL.md, ticket.py, dashboard.py, claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py, deals.py (India: NSE bulk and block deals)
 tests/              unittest suite + offline fixtures (test_india.py: the NSE edition)
-.github/assets/     the animated SVGs on this page
+.github/assets/     the animated SVGs and the dashboard picture on this page
 ```
 
 MIT. Made by [Jake Schincariol](https://opusjake.ai). India edition (NSE hours, holidays, symbols,
