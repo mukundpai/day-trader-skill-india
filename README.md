@@ -64,12 +64,12 @@ US ticker that does not exist.
 ## The dashboard
 
 Your whole trading day on one live screen: where the NSE clock is and what to do now, the eight
-steps of a trade (done ones go green, the next one pulses), each trade to place by hand with its
-stop-loss, entry and target on a price ladder and the live price moving along it, the rupees at
+steps of a trade (done ones go green, the next one pulses), each trade to place by hand on a
+live candle chart with its opening range, stop-loss, entry and target lines, the rupees at
 risk and the reward, the Time Machine's odds, your capital and today's loss limit as meters, the
 scanner's watchlist, your alerts and today's log.
 
-<p align="center"><img src=".github/assets/dashboard.png" alt="The dashboard: the NSE day timeline with a now marker, the eight-step roadmap, a RELIANCE.NS trade on a stop-entry-target ladder with the live price, the Time Machine odds bar, and the capital meters" width="100%"></p>
+<p align="center"><img src=".github/assets/dashboard.png" alt="The dashboard: the NSE day timeline with a now marker, the eight-step roadmap, a RELIANCE.NS candle chart with its opening range, stop-loss, entry and target lines and the live price, the Time Machine odds bar, and the capital meters" width="100%"></p>
 
 Run it from your trading folder and leave it open beside the Groww app:
 
