@@ -41,9 +41,19 @@ What changes in India mode:
 | broker | Alpaca (paper by default) | Zerodha Kite MCP; with `"paper": true` nothing is sent, you place it in your app |
 | news | Yahoo + SEC 8-Ks | Yahoo (India region); SEC skipped |
 
+Install the India edition (same commands as below, this repo's name):
+
+```
+/plugin marketplace add mukundpai/day-trader-skill-india
+/plugin install day-trader-skill@day-trader-skill
+```
+
+or copy the folders: `git clone https://github.com/mukundpai/day-trader-skill-india.git`, then
+`cp -r day-trader-skill-india/trader-* ~/.claude/skills/`.
+
 Set it up:
 
-1. Install the skills as below, then copy `trader-budget/config.india.example.json` to
+1. Install the skills, then copy `trader-budget/config.india.example.json` to
    `trader/config.json`. It starts small: a Rs 15,000 budget, Rs 500 max loss a trade, Rs 1,000
    a day, paper only. Without a config the defaults assume a Rs 1,00,000 account.
 2. `python3 trader-scanner/scan.py universe` writes the Nifty 50 to `trader/universe.txt`
