@@ -10,7 +10,9 @@ description: >-
   are covered by a documented manual route. Use when the user says "what is
   Pelosi buying", "track Nancy Pelosi", "Congress trades", "politician stock
   trades", "did any congressman buy X", "alert me when Pelosi files", or
-  "run the Pelosi skill".
+  "run the Pelosi skill". In India mode it follows the big money on NSE
+  instead (daily bulk and block deals): "bulk deals today", "block deals in
+  RELIANCE", "who bought big", "did any fund buy X".
 argument-hint: "[member name] [--read]"
 ---
 
@@ -143,7 +145,39 @@ does not click it or automate it. The route:
 
 ## India (NSE)
 
-US-only: it reads US Congress disclosures. India mode leaves it unchanged.
+India has no STOCK Act filings to read, so in India mode (`"market": "IN"` in
+`trader/config.json`, or `TRADER_MARKET=IN`) this skill follows the big money
+on NSE instead: the bulk and block deals NSE publishes every trading day. Use
+it when the user asks "who bought big today", "bulk deals in RELIANCE", "did
+any fund buy X", "block deals", "big money in my stocks", or asks for the
+Pelosi tracker while in India mode.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/deals.py" today                      # both lists, biggest first
+python3 "${CLAUDE_SKILL_DIR}/deals.py" today --symbol RELIANCE --symbol TCS
+python3 "${CLAUDE_SKILL_DIR}/deals.py" today --min-crore 25 --side buy
+python3 "${CLAUDE_SKILL_DIR}/deals.py" today --client "mutual fund"
+python3 "${CLAUDE_SKILL_DIR}/deals.py" new                        # alert once per deal
+```
+
+- **Bulk deal:** one client trading more than 0.5% of a company's shares in a
+  day. **Block deal:** one trade of Rs 10 crore or more in NSE's block window.
+- Reads `https://nsearchives.nseindia.com/content/equities/bulk.csv` and
+  `block.csv` (the latest trading day only). `new` keeps the deals already
+  shown in `trader/state/deals.json`; exit code 1 means nothing new.
+- Flags deals in stocks in `trader/portfolio.json`, `trader/watchlist.json`
+  or `--tickers` with "<< yours", and nets each stock's buys and sells.
+- The same rules as the Pelosi side: quote NSE's file, show amounts as they
+  are (quantity, price, Rs crore), and say every time that the list is posted
+  after the trade. A fund that bought today can sell tomorrow, and the same
+  client often appears on both sides (a block deal always has a buyer and a
+  seller). Never a reason to trade on its own.
+- Insider trades by promoters and directors (SEBI PIT disclosures) are on
+  NSE's insider-trading page; the tool does not read them. Point the user to
+  https://www.nseindia.com/companies-listing/corporate-filings-insider-trading
+- When NSE refuses the request (it blocks some networks and sends a web page
+  instead of the CSV), the tool says so in one line: give the user NSE's
+  bulk and block deals page instead of guessing.
 
 ## Safety
 

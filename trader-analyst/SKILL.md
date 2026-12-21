@@ -10,7 +10,9 @@ description: >-
   user says "how did Tesla's earnings look", "analyze the earnings", "what
   changed this quarter", "is revenue growing", "check the 10-Q", "compare
   margins", "sum up the call", "does it report this week", or before trading
-  a stock around its earnings.
+  a stock around its earnings. NSE / BSE stocks (RELIANCE.NS, TCS.NS) get
+  their quarterly results in rupees crore on India's April to March year:
+  "how were Reliance's results", "TCS quarterly results".
 argument-hint: "[tickers]"
 ---
 
@@ -118,8 +120,30 @@ so the summary read that 10-Q directly.
 
 ## India (NSE)
 
-US-only: the analyst reads SEC EDGAR filings, which do not cover NSE / BSE companies. India
-mode leaves it unchanged.
+SEC has no Indian companies, so for a symbol ending in `.NS` or `.BO` (and any
+bare symbol in India mode, which becomes `.NS`) the tool reads the company's
+quarterly results from Yahoo Finance's fundamentals series instead. No SEC
+User-Agent is needed.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/facts.py" RELIANCE.NS TCS.NS
+python3 "${CLAUDE_SKILL_DIR}/facts.py" INFY.NS --metrics trader/metrics.json
+```
+
+- Amounts are in **Rs crore** (1 crore = 1,00,00,000), grouped the Indian way.
+- Quarters are labelled on India's fiscal year, April to March: the June
+  quarter is Q1, the March quarter Q4 (`Q2 FY27` ends 30 September 2026).
+- Each report links the company's results filings on NSE and BSE. Those are
+  the source; Yahoo is the quick read. Quote the filing before a trade.
+- Yahoo's free data misses some quarters and often has no EPS: a blank is
+  missing, never zero, and growth is shown only when the same quarter a year
+  earlier is there. When Yahoo's newest quarter is over 140 days old the tool
+  prints a NOTE: newer results are out, read them on NSE / BSE.
+- Indian companies file standalone and consolidated results. Yahoo usually
+  carries the consolidated ones; say which before comparing with a headline.
+- Results dates: listed companies must report within 45 days of a quarter
+  (60 for the March quarter). Find the board meeting date in `/trader-news`
+  headlines or the company's NSE announcements, and say where it came from.
 
 ## Safety
 

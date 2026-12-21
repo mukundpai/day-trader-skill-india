@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-335%20offline-2fbf71?style=for-the-badge" alt="335 offline tests">
+  <img src="https://img.shields.io/badge/tests-352%20offline-2fbf71?style=for-the-badge" alt="352 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -79,7 +79,7 @@ US ticker that does not exist.
 | | command | job | in India mode |
 | --- | --- | --- | --- |
 | 1 | `/trader-scanner` | Chart Scanner | scans the Nifty 50 (or any list), 9:15 opening range |
-| 2 | `/trader-news` | News Monitor | Yahoo headlines for India; SEC filings skipped |
+| 2 | `/trader-news` | News Monitor | Yahoo India, Google News India and Economic Times headlines |
 | 3 | `/trader-entry` | Entry Timer | watches the 5-minute bars on IST, tells you the moment |
 | 4 | `/trader-exit` | Exit Planner | stop and target before you enter, flat by 15:15 |
 | 5 | `/trader-timemachine` | Time Machine | 10,000 replays from the stock's own NSE bars, ending at 15:15 |
@@ -87,8 +87,8 @@ US ticker that does not exist.
 | 7 | `/trader-risk` | Risk Manager | accepts `.NS` / `.BO` tickers, IST entry window, rupee limits |
 | 8 | `/trader-broker` | Order Executor | Zerodha Kite tickets; with paper on, you place it yourself |
 | | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
-| | `/trader-analyst` | Earnings Analyst | US only (SEC filings) |
-| | `/trader-pelosi` | Pelosi Tracker | US only (US Congress) |
+| | `/trader-analyst` | Earnings Analyst | quarterly results in Rs crore, India's April to March year, NSE / BSE links |
+| | `/trader-pelosi` | Big Money Tracker | NSE bulk and block deals: who bought or sold big today |
 
 ## The Time Machine
 
@@ -136,7 +136,9 @@ day.
 | scan list | every US stock (Nasdaq Trader) | the Nifty 50, Bank Nifty, or your own file |
 | money | dollars | rupees in Indian grouping (Rs 1,00,000) |
 | broker | Alpaca (paper by default) | Zerodha Kite MCP; with `"paper": true` nothing is sent |
-| news | Yahoo + SEC 8-Ks | Yahoo (India region); SEC skipped |
+| news | Yahoo + SEC 8-Ks | Yahoo (India region), Google News India, Economic Times; SEC skipped |
+| earnings | SEC XBRL filings, US$ millions | Yahoo's quarterly series in Rs crore, April to March year, NSE / BSE links |
+| big money | US Congress trades (STOCK Act) | NSE bulk and block deals, every trading day |
 
 US stays the default, and every US test still passes.
 
@@ -181,6 +183,9 @@ Nifty stocks from a live scan.
 > odds; it does not change them. Run it on paper for a few weeks before real money.
 
 - **Free, delayed data.** Yahoo's NSE bars can lag in a fast market. Not for scalping.
+- **Results and deals data.** Quarterly results come from Yahoo's free series, which can miss a
+  quarter or EPS; the tool flags old data and links the NSE / BSE filing. Bulk and block deals
+  come from NSE's own files, posted after the trade. SEBI insider (PIT) disclosures are not read.
 - **Stocks only.** No Nifty or Bank Nifty index trading, no futures, no options.
 - **2026 holidays only.** NSE publishes each year's list in December; add 2027 to `NSE_HOLIDAYS`
   when it is out. Muhurat sessions are not modelled.
@@ -400,7 +405,7 @@ trader-budget/      SKILL.md, size.py, config.example.json, config.india.example
 trader-broker/      SKILL.md, ticket.py, claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
-trader-pelosi/      SKILL.md, ptr.py
+trader-pelosi/      SKILL.md, ptr.py, deals.py (India: NSE bulk and block deals)
 tests/              unittest suite + offline fixtures (test_india.py: the NSE edition)
 .github/assets/     the animated SVGs on this page
 ```

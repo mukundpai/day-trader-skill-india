@@ -38,6 +38,8 @@ size = load_india("trader-budget", "size")
 check = load_india("trader-risk", "check")
 ticket = load_india("trader-broker", "ticket")
 news = load_india("trader-news", "news")
+facts = load_india("trader-analyst", "facts")
+deals = load("trader-pelosi", "deals")
 ALL = (alerts, scan, entry, exit_, tm, size, check, ticket, news)
 
 
@@ -281,6 +283,162 @@ class Pipeline(unittest.TestCase):
 
     def test_offset_in_the_decision_log(self):
         self.assertEqual(ticket.ny_iso(datetime.datetime(2026, 12, 18, 4, 12)), "2026-12-18T09:42:00+05:30")
+
+
+class Analyst(unittest.TestCase):
+    """Indian results come from Yahoo's fundamentals series (a real TCS.NS snapshot)."""
+
+    DIR = os.path.join(ROOT, "tests", "fixtures", "trader-analyst")
+
+    def setUp(self):
+        self.r = facts.india_analysis("TCS.NS", facts.YahooFetcher(offline=self.DIR))
+
+    def test_bare_symbols_become_nse_in_india_mode(self):
+        self.assertEqual(facts.india_symbol("tcs"), "TCS.NS")
+        self.assertEqual(facts.india_symbol("500325.BO"), "500325.BO")
+        self.assertTrue(facts.is_india("M&M.NS"))
+        self.assertFalse(facts.is_india("AAPL"))
+
+    def test_indian_fiscal_year(self):
+        self.assertEqual(facts.indian_fiscal("2026-06-30"), ("Q1", "FY27"))
+        self.assertEqual(facts.indian_fiscal("2026-09-30"), ("Q2", "FY27"))
+        self.assertEqual(facts.indian_fiscal("2026-12-31"), ("Q3", "FY27"))
+        self.assertEqual(facts.indian_fiscal("2027-03-31"), ("Q4", "FY27"))
+
+    def test_quarters_from_yahoo(self):
+        q = self.r["rows"][0]
+        self.assertEqual(self.r["entity"], "Tata Consultancy Services Limited")
+        self.assertEqual(q["end"], "2026-09-30")
+        self.assertEqual(q["fiscal"], "Q2 FY27")
+        self.assertEqual(q["revenue"], 731880000000.0)
+        self.assertEqual(q["net_income"], 138840000000.0)
+        self.assertEqual((q["gross_margin"], q["operating_margin"], q["net_margin"]),
+                         (40.9, 24.0, 19.0))
+
+    def test_growth_is_against_the_same_quarter_a_year_earlier(self):
+        q1 = next(r for r in self.r["rows"] if r["end"] == "2026-06-30")
+        self.assertEqual(q1["revenue_yoy"], 13.9)       # vs 63,437 crore in June 2025
+        self.assertEqual(q1["net_income_yoy"], 4.6)
+        # Yahoo has no September 2025 quarter: no growth, never a made-up one
+        self.assertIsNone(self.r["rows"][0]["revenue_yoy"])
+
+    def test_crore_with_indian_grouping(self):
+        self.assertEqual(facts.crore(3306010000000), "3,30,601")
+        self.assertEqual(facts.crore(731880000000), "73,188")
+        self.assertEqual(facts.crore(-131000000), "-13")
+        self.assertEqual(facts.crore(None), "-")
+
+    def test_report_in_rupees_with_nse_links(self):
+        code, out, err = run(facts, ["tcs", "--offline", self.DIR])
+        self.assertEqual(code, 0, err)
+        self.assertIn("TCS.NS", out)
+        self.assertIn("Rs crore except EPS", out)
+        self.assertIn("revenue Rs 73,188 crore", out)
+        self.assertIn("corporate-filings-financial-results?symbol=TCS", out)
+        self.assertNotIn("$", out)
+        self.assertNotIn("SEC", out.split("Source:")[1].split("\n")[0])
+
+    def test_old_yahoo_data_is_flagged(self):
+        note = facts.india_stale_note(self.r, today=datetime.date(2027, 6, 1))
+        self.assertIn("newer results are almost certainly out", note)
+        self.assertIsNone(facts.india_stale_note(self.r, today=datetime.date(2026, 12, 21)))
+
+    def test_no_sec_user_agent_needed(self):
+        code, out, err = run(facts, ["TCS.NS", "--offline", self.DIR, "--config", "/nonexistent"])
+        self.assertEqual(code, 0, err)
+
+
+class Deals(unittest.TestCase):
+    """NSE bulk / block deals (the India stand-in for the Pelosi tracker). Synthetic CSVs."""
+
+    DIR = os.path.join(ROOT, "tests", "fixtures", "trader-pelosi", "nse")
+
+    def setUp(self):
+        self.all = deals.load_deals(offline=self.DIR)
+
+    def test_reads_nse_columns_dates_and_lakh_quantities(self):
+        r = next(d for d in self.all if d["symbol"] == "RELIANCE")
+        self.assertEqual((r["kind"], r["date"], r["side"]), ("bulk", "2026-12-18", "BUY"))
+        self.assertEqual(r["qty"], 4000000)
+        self.assertEqual(r["price"], 1251.65)
+        self.assertEqual(r["value"], 5006600000.0)
+        self.assertEqual(r["yahoo"], "RELIANCE.NS")
+        self.assertEqual(len([d for d in self.all if d["kind"] == "block"]), 2)
+
+    def test_filters_and_biggest_first(self):
+        big = deals.select(self.all, min_crore=100)
+        self.assertEqual([d["symbol"] for d in big], ["RELIANCE", "HDFCBANK", "HDFCBANK"])
+        self.assertEqual(len(deals.select(self.all, symbols=["exmplinfra.ns"])), 3)
+        self.assertEqual(len(deals.select(self.all, side="sell")), 3)
+        self.assertEqual(len(deals.select(self.all, client="mutual fund")), 1)
+
+    def test_net_by_stock(self):
+        s = {x["symbol"]: x for x in deals.summary(self.all)}
+        self.assertEqual(round(s["HDFCBANK"]["net"]), 0)
+        self.assertEqual(round(s["EXMPLINFRA"]["net"] / 1e5), 101)  # 51.13 - 50.13 crore = 1.01
+
+    def test_indian_grouping(self):
+        self.assertEqual(deals.lakh_group(4000000), "40,00,000")
+        self.assertEqual(deals.lakh_group(562500), "5,62,500")
+        self.assertEqual(deals.crore(5006600000.0), "500.7")
+        self.assertEqual(deals.crore(123456789012.0), "12,345.7")
+
+    def test_report_flags_your_stocks(self):
+        code, out, err = run(deals, ["today", "--offline", self.DIR, "--tickers", "TESTPHARMA.NS",
+                                     "--portfolio", "", "--watchlist", ""])
+        self.assertEqual(code, 0, err)
+        self.assertIn("40,00,000", out)
+        self.assertRegex(out, r"TESTPHARMA .*<< yours")
+        self.assertIn("never a reason to trade on its own", out)
+
+    def test_new_alerts_once(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        state = os.path.join(tmp, "deals.json")
+        argv = ["new", "--offline", self.DIR, "--state", state, "--portfolio", "", "--watchlist", ""]
+        code, out, _ = run(deals, argv)
+        self.assertEqual(code, 0)
+        self.assertIn("New NSE bulk and block deals", out)
+        code, out, _ = run(deals, argv)
+        self.assertEqual(code, 1)
+        self.assertIn("Nothing new", out)
+
+    def test_a_web_page_instead_of_csv_is_one_plain_error(self):
+        tmp = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, tmp)
+        for k in ("bulk", "block"):
+            with open(os.path.join(tmp, k + ".csv"), "w") as fh:
+                fh.write("<html>Access Denied</html>")
+        code, out, err = run(deals, ["today", "--offline", tmp])
+        self.assertEqual(code, 2)
+        self.assertIn("web page instead of bulk.csv", err)
+
+
+class IndianNews(unittest.TestCase):
+    """Yahoo (India region), Google News India and Economic Times. Synthetic feeds."""
+
+    DIR = os.path.join(ROOT, "tests", "fixtures", "trader-news", "india")
+
+    def test_three_indian_sources_one_story_each(self):
+        code, out, err = run(news, ["--tickers", "EXMPLINFRA.NS", "--offline", self.DIR,
+                                    "--now", "2026-12-21T06:00:00Z", "--dry-run", "--no-moves",
+                                    "--state", os.devnull, "--portfolio", "", "--watchlist", "",
+                                    "--plan", ""])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Google News (Sample Business Daily) Example Infra Projects board", out)
+        self.assertNotIn("January 20 - Sample Business Daily", out)   # publisher cut from title
+        self.assertIn("Economic Times Stocks to watch: EXMPLINFRA", out)
+        self.assertNotIn("Sensex, Nifty open flat", out)               # names none of yours
+        self.assertEqual(out.count("order win"), 1)                    # same link, one story
+        self.assertIn("10:00 IST", out)
+        self.assertNotIn("SEC", err)
+
+    def test_nse_symbols_match_in_capitals(self):
+        rx = news.mention_patterns({"M&M.NS": None, "TCS.NS": None})
+        self.assertTrue(rx["TCS.NS"].search("TCS, Infosys lead IT gains"))
+        self.assertTrue(rx["M&M.NS"].search("Auto stocks: M&M hits record"))
+        self.assertTrue(rx["TCS.NS"].search("NSE: TCS"))
+        self.assertFalse(rx["TCS.NS"].search("TCSL results"))
 
 
 if __name__ == "__main__":

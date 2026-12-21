@@ -36,6 +36,16 @@ How the quarters are built:
 company_tickers.json, companyfacts-CIK##########.json,
 submissions-CIK##########.json and <accession>/index.json from DIR.
 
+India (NSE / BSE): a symbol ending in .NS or .BO (or any bare symbol when
+TRADER_MARKET=IN or "market": "IN" in trader/config.json, which adds .NS) is
+read from Yahoo Finance's fundamentals time series instead of SEC, which has
+no Indian companies:
+  https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/timeseries/<SYM>
+Amounts are in rupees crore (1 crore = 1,00,00,000), quarters are labelled on
+the Indian fiscal year (April to March: the June quarter is Q1), and the tool
+links the company's results filings on NSE and BSE. No User-Agent is needed.
+Offline: yahoo-timeseries-<SYM>.json and yahoo-chart-<SYM>.json in DIR.
+
 Numbers only: this tool never says whether a stock is a buy.
 """
 
@@ -48,6 +58,7 @@ import re
 import sys
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
@@ -74,6 +85,182 @@ FLOWS = ("revenue", "cost_of_revenue", "gross_profit", "operating_income", "net_
 
 class FactsError(Exception):
     pass
+
+
+# ---------------------------------------------------------------- India (NSE / BSE)
+
+def _market():
+    m = os.environ.get("TRADER_MARKET")
+    if not m:
+        try:
+            with open(os.path.join("trader", "config.json"), encoding="utf-8") as fh:
+                m = json.load(fh).get("market")
+        except (OSError, ValueError, AttributeError):
+            m = None
+    return "IN" if str(m or "").strip().upper() in ("IN", "INDIA", "NSE", "BSE") else "US"
+
+
+INDIA = _market() == "IN"
+INDIA_SUFFIXES = (".NS", ".BO")
+YAHOO_TS_URL = ("https://query2.finance.yahoo.com/ws/fundamentals-timeseries/v1/finance/"
+                "timeseries/%s?type=%s&period1=%d&period2=%d")
+YAHOO_CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=5d&interval=1d"
+NSE_RESULTS_URL = ("https://www.nseindia.com/companies-listing/corporate-filings-financial-results"
+                   "?symbol=%s")
+BSE_RESULTS_URL = "https://www.bseindia.com/corporates/Comp_Resultsnew.aspx"
+# Yahoo series -> the us-gaap concept name the analysis already reads (first wins)
+YAHOO_SERIES = [
+    ("TotalRevenue", "Revenues", "INR"),
+    ("OperatingRevenue", "SalesRevenueNet", "INR"),
+    ("CostOfRevenue", "CostOfRevenue", "INR"),
+    ("GrossProfit", "GrossProfit", "INR"),
+    ("OperatingIncome", "OperatingIncomeLoss", "INR"),
+    ("NetIncome", "NetIncomeLoss", "INR"),
+    ("NetIncomeCommonStockholders", "ProfitLoss", "INR"),
+    ("DilutedEPS", "EarningsPerShareDiluted", "INR/shares"),
+]
+
+
+def is_india(symbol):
+    return symbol.upper().endswith(INDIA_SUFFIXES)
+
+
+def india_symbol(symbol):
+    """RELIANCE -> RELIANCE.NS in India mode; .NS / .BO symbols are kept as they are."""
+    s = symbol.strip().upper()
+    if is_india(s) or not INDIA:
+        return s
+    return s + ".NS"
+
+
+def indian_fiscal(end):
+    """2026-09-30 -> ("Q2", "FY27"): India's fiscal year runs April to March."""
+    d = _dt.date.fromisoformat(end)
+    q = {6: "Q1", 7: "Q1", 9: "Q2", 10: "Q2", 12: "Q3", 1: "Q3", 3: "Q4", 4: "Q4"}.get(d.month, "")
+    fy = d.year + 1 if d.month > 4 else d.year
+    return q, "FY%02d" % (fy % 100)
+
+
+def _months_back(end, months):
+    d = _dt.date.fromisoformat(end)
+    y, m = d.year, d.month - months
+    while m <= 0:
+        y, m = y - 1, m + 12
+    first = _dt.date(y, m, 1) + _dt.timedelta(days=32)
+    first = first.replace(day=1)  # the first day of the month after (y, m)
+    return first.isoformat()
+
+
+def yahoo_companyfacts(timeseries, name=None, symbol=None):
+    """Yahoo's fundamentals time series in the shape of SEC company facts.
+
+    Quarters (periodType 3M) become 10-Q facts and years (12M) 10-K facts, so
+    the same analysis (growth, margins, a derived fourth quarter) runs on them."""
+    gaap = {}
+    found = False
+    for res in (timeseries.get("timeseries") or {}).get("result") or []:
+        kind = ((res.get("meta") or {}).get("type") or [""])[0]
+        for prefix, months, form in (("quarterly", 3, "10-Q"), ("annual", 12, "10-K")):
+            if not kind.startswith(prefix):
+                continue
+            base = kind[len(prefix):]
+            match = [c for c in YAHOO_SERIES if c[0] == base]
+            if not match:
+                continue
+            _, concept, unit = match[0]
+            for v in res.get(kind) or []:
+                if not v or not v.get("asOfDate") or "reportedValue" not in v:
+                    continue
+                end = v["asOfDate"]
+                fp, fy = indian_fiscal(end)
+                fact = {"start": _months_back(end, months), "end": end,
+                        "val": v["reportedValue"].get("raw"), "form": form, "filed": end,
+                        "accn": "yahoo", "fy": fy if form == "10-Q" else fy,
+                        "fp": fp if form == "10-Q" else "FY"}
+                if fact["val"] is None:
+                    continue
+                gaap.setdefault(concept, {"units": {unit: []}})["units"][unit].append(fact)
+                found = True
+    if not found:
+        raise FactsError("Yahoo Finance has no quarterly results for %s" % (symbol or "this symbol"))
+    return {"entityName": name or symbol, "cik": "", "facts": {"us-gaap": gaap}}
+
+
+class YahooFetcher(object):
+    """Plain JSON from Yahoo Finance (no key), or from files in DIR when offline."""
+
+    def __init__(self, offline=None):
+        self.offline = offline
+
+    def json(self, url, name):
+        if self.offline:
+            path = os.path.join(self.offline, name)
+            if not os.path.isfile(path):
+                raise FactsError("offline: no file %s" % path)
+            with open(path, encoding="utf-8") as fh:
+                return json.load(fh)
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0",
+                                                   "Accept": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
+            raise FactsError("HTTP %s from Yahoo Finance" % exc.code)
+        except urllib.error.URLError as exc:
+            raise FactsError("could not reach Yahoo Finance: %s" % exc.reason)
+
+
+def india_analysis(symbol, fetcher, quarters=6, today=None):
+    sym = urllib.parse.quote(symbol, safe="")
+    types = ",".join(p + c[0] for c in YAHOO_SERIES for p in ("quarterly", "annual"))
+    now = int(time.mktime((today or _dt.date.today()).timetuple())) + 86400
+    ts = fetcher.json(YAHOO_TS_URL % (sym, types, now - 6 * 366 * 86400, now),
+                      "yahoo-timeseries-%s.json" % symbol)
+    name = None
+    try:
+        meta = fetcher.json(YAHOO_CHART_URL % sym, "yahoo-chart-%s.json" % symbol)
+        meta = ((meta.get("chart") or {}).get("result") or [{}])[0].get("meta") or {}
+        name = meta.get("longName") or meta.get("shortName")
+    except FactsError:
+        pass
+    result = analyse(yahoo_companyfacts(ts, name, symbol), quarters=quarters, name=name or symbol)
+    result["currency"] = "INR"
+    result["cik"] = ""
+    for r in result["rows"]:
+        r["form"] = "results"
+    return result
+
+
+def india_stale_note(result, today=None):
+    """A note when Yahoo's newest quarter is too old to be the latest results."""
+    rows = result["rows"]
+    if not rows:
+        return None
+    age = ((today or _dt.date.today()) - _date(rows[0]["end"])).days
+    if age <= 140:
+        return None
+    return ("Yahoo's newest quarter ends %s, %d days ago. Indian companies report within 45 days "
+            "of a quarter (60 for the March quarter), so newer results are almost certainly out: "
+            "read them on NSE / BSE." % (rows[0]["end"], age))
+
+
+def india_links(symbol):
+    base = symbol.rsplit(".", 1)[0]
+    return {"nse": NSE_RESULTS_URL % urllib.parse.quote(base, safe="") if symbol.endswith(".NS")
+            else None, "bse": BSE_RESULTS_URL}
+
+
+def crore(v):
+    """Rupees -> "12,345" crore, grouped the Indian way (12,34,567)."""
+    if v is None:
+        return "-"
+    neg, n = v < 0, int(round(abs(v) / 1e7))
+    s = str(n)
+    head, tail = s[:-3], s[-3:]
+    if head:
+        head = ",".join(re.findall(r"\d{1,2}(?=(?:\d{2})*$)", head))
+        s = head + "," + tail
+    return ("-" if neg else "") + s
 
 
 def user_agent(cli=None, config="trader/config.json"):
@@ -300,10 +487,16 @@ def changes(result):
     prev = rows[1] if len(rows) > 1 else None
     out = []
 
+    inr = result.get("currency") == "INR"
+    cur_sym = "Rs " if inr else "$"
+
     def money(v):
+        if inr:
+            return "n/a" if v is None else "Rs %s crore" % crore(v)
         return "n/a" if v is None else "$%.2fB" % (v / 1e9) if abs(v) >= 1e9 else "$%.1fM" % (v / 1e6)
 
-    label = "Quarter ending %s%s" % (cur["end"], " (derived from the 10-K)" if cur["derived"] else "")
+    label = "Quarter ending %s%s" % (cur["end"], (" (derived from the full year)" if inr else
+                                                  " (derived from the 10-K)") if cur["derived"] else "")
     line = "%s: revenue %s" % (label, money(cur["revenue"]))
     if cur["revenue_yoy"] is not None:
         line += " (%+.1f%% vs a year earlier)" % cur["revenue_yoy"]
@@ -311,7 +504,7 @@ def changes(result):
     if cur["net_income_yoy"] is not None:
         line += " (%+.1f%%)" % cur["net_income_yoy"]
     if cur["eps_diluted"] is not None:
-        line += ", diluted EPS $%.2f" % cur["eps_diluted"]
+        line += ", diluted EPS %s%.2f" % (cur_sym, cur["eps_diluted"])
         if cur["eps_yoy"] is not None:
             line += " (%+.1f%%)" % cur["eps_yoy"]
     out.append(line + ".")
@@ -326,7 +519,8 @@ def changes(result):
     if cur["net_income"] is not None and cur["operating_income"] is not None \
             and cur["net_income"] > cur["operating_income"]:
         out.append("Net income is above operating income: it includes gains outside the "
-                   "business (investments, tax items). Check the 10-Q before reading it as growth.")
+                   "business (investments, tax items). Check the %s before reading it as growth."
+                   % ("results filing" if inr else "10-Q"))
     if prev and cur["revenue"] is not None and prev["revenue"]:
         out.append("Revenue %+.1f%% vs the quarter before (many businesses are seasonal: "
                    "compare with a year earlier first)." % pct(cur["revenue"], prev["revenue"]))
@@ -398,6 +592,8 @@ def _pm(v):
 
 
 def render(ticker, result, filings):
+    if result.get("currency") == "INR":
+        return render_india(ticker, result)
     out = ["%s (%s), CIK %s. US$ millions except EPS. Source: SEC XBRL company facts." % (
         result["entity"], ticker, result["cik"]), ""]
     out.append("%-11s %-9s %10s %8s %7s %7s %7s %10s %8s %7s" % (
@@ -440,6 +636,48 @@ def render(ticker, result, filings):
     return "\n".join(out) + "\n"
 
 
+def render_india(ticker, result):
+    out = ["%s (%s). Rs crore except EPS. Source: Yahoo Finance (the company's results as "
+           "filed with NSE / BSE)." % (result["entity"], ticker), ""]
+    out.append("%-11s %-9s %10s %8s %7s %7s %7s %10s %8s %7s" % (
+        "quarter end", "fiscal", "revenue", "rev yoy", "gross", "oper", "net",
+        "net inc", "EPS dil", "EPS yoy"))
+    for r in result["rows"]:
+        out.append("%-11s %-9s %10s %8s %7s %7s %7s %10s %8s %7s%s" % (
+            r["end"], r["fiscal"].strip()[:9], crore(r["revenue"]), _p(r["revenue_yoy"]),
+            _pm(r["gross_margin"]), _pm(r["operating_margin"]), _pm(r["net_margin"]),
+            crore(r["net_income"]), "-" if r["eps_diluted"] is None else "%.2f" % r["eps_diluted"],
+            _p(r["eps_yoy"]), "  derived" if r["derived"] else ""))
+    t = result["ttm"]
+    if t:
+        out.append("")
+        out.append("Last 4 quarters: revenue %s, net income %s, diluted EPS %s." % (
+            "Rs %s crore" % crore(t["revenue"]) if t.get("revenue") is not None else "-",
+            "Rs %s crore" % crore(t["net_income"]) if t.get("net_income") is not None else "-",
+            "Rs %.2f" % t["eps_diluted"] if t.get("eps_diluted") is not None else "-"))
+    out.append("")
+    out.append("What changed:")
+    for line in changes(result):
+        out.append("  - " + line)
+    links = india_links(ticker)
+    note = india_stale_note(result)
+    if note:
+        out.append("")
+        out.append("NOTE: " + note)
+    out.append("")
+    if links["nse"]:
+        out.append("Results filed with NSE: %s" % links["nse"])
+    out.append("Results filed with BSE: %s" % links["bse"])
+    out.append("")
+    out.append("Yahoo's free data can miss a quarter or EPS; a blank is missing, not zero. "
+               "Read the results filing before trading on a number. Indian companies report "
+               "standalone and consolidated results; Yahoo usually carries the consolidated "
+               "ones, so check which before comparing.")
+    if any(r["derived"] for r in result["rows"]):
+        out.append("Derived quarters are the full year minus the three quarters inside it.")
+    return "\n".join(out) + "\n"
+
+
 def metrics_row(ticker, result):
     rows = result["rows"]
     cur = rows[0] if rows else {}
@@ -450,7 +688,10 @@ def metrics_row(ticker, result):
             "revenue_growth_yoy": cur.get("revenue_yoy"), "eps_growth_yoy": cur.get("eps_yoy"),
             "net_income_growth_yoy": cur.get("net_income_yoy"),
             "gross_margin": cur.get("gross_margin"), "operating_margin": cur.get("operating_margin"),
-            "net_margin": cur.get("net_margin"), "source": "SEC XBRL company facts"}
+            "net_margin": cur.get("net_margin"),
+            "currency": result.get("currency", "USD"),
+            "source": ("Yahoo Finance (NSE / BSE results)" if result.get("currency") == "INR"
+                       else "SEC XBRL company facts")}
 
 
 def clean_title(title):
@@ -469,7 +710,7 @@ def ticker_ciks(fetcher):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    ap.add_argument("tickers", nargs="*", help="tickers, e.g. AAPL KO")
+    ap.add_argument("tickers", nargs="*", help="tickers, e.g. AAPL KO, or NSE symbols like RELIANCE.NS TCS.NS")
     ap.add_argument("--cik", help="use this CIK instead of a ticker lookup (one company)")
     ap.add_argument("--quarters", type=int, default=6)
     ap.add_argument("--no-filings", action="store_true", help="skip the 8-K and 10-Q links")
@@ -482,12 +723,33 @@ def main(argv=None):
     if not args.tickers and not args.cik:
         ap.print_help()
         return 2
+    if not args.cik:
+        args.tickers = [india_symbol(t) for t in args.tickers]
+    indian = [t for t in args.tickers if is_india(t)]
+    args.tickers = [t for t in args.tickers if not is_india(t)]
+    results, rows, failed = [], [], 0
+    if indian:
+        yf = YahooFetcher(offline=args.offline)
+        for tick in indian:
+            try:
+                result = india_analysis(tick, yf, quarters=args.quarters)
+            except FactsError as exc:
+                print("facts: %s: %s" % (tick, exc), file=sys.stderr)
+                failed += 1
+                continue
+            results.append({"ticker": tick, "result": result, "filings": india_links(tick),
+                            "changes": changes(result), "note": india_stale_note(result)})
+            rows.append(metrics_row(tick, result))
+            if not args.json:
+                sys.stdout.write(render(tick, result, None))
+                sys.stdout.write("\n")
+        if not args.tickers and not args.cik:
+            return finish(args, results, rows, failed)
     ua = user_agent(args.user_agent, args.config)
     if not ua and not args.offline:
         print("facts: " + UA_HELP, file=sys.stderr)
         return 2
     fetcher = Fetcher(ua, offline=args.offline)
-    results, rows, failed = [], [], 0
     try:
         ciks = {} if args.cik else ticker_ciks(fetcher)
     except FactsError as exc:
@@ -522,6 +784,10 @@ def main(argv=None):
         if not args.json:
             sys.stdout.write(render(tick, result, filings))
             sys.stdout.write("\n")
+    return finish(args, results, rows, failed)
+
+
+def finish(args, results, rows, failed):
     if args.json:
         print(json.dumps(results, indent=2))
     if args.metrics and rows:

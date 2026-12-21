@@ -99,9 +99,20 @@ ticker has no news, say so rather than padding the brief.
 
 ## India (NSE)
 
-In India mode the Yahoo headline feed is asked for the India region, `.NS` symbols are sent as
-they are, and the SEC EDGAR part is skipped for NSE / BSE symbols (SEC has no Indian companies).
-NSE corporate announcements are not read yet.
+For NSE / BSE symbols (`RELIANCE.NS`, `500325.BO`) the tool reads Indian sources:
+
+- **Yahoo Finance**, India region, with the symbol as it is.
+- **Google News India** (`news.google.com/rss/search?...&gl=IN`) for the company:
+  the name from the scanner's watchlist when it has one, else the NSE symbol,
+  over the last three days. Each headline shows its publisher, e.g.
+  "Google News (Mint)".
+- **Economic Times markets feed**, kept only where a headline names a stock
+  you watch (`NSE: TCS`, `(TCS)` or the symbol in capitals).
+
+The same story from two feeds is shown once. SEC EDGAR is skipped, and so is
+its User-Agent warning: SEC has no Indian companies. NSE corporate
+announcements (board meetings, results dates) are not read: for those, point
+the user to the company's page on nseindia.com.
 
 ## Safety
 

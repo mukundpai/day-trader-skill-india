@@ -18,6 +18,10 @@ positions in trader/portfolio.json.
 Sources, one request each per ticker:
   - Yahoo Finance headline RSS:
     https://feeds.finance.yahoo.com/rss/2.0/headline?s=<TICKER>&region=US&lang=en-US
+  - India (NSE / BSE symbols): the same Yahoo feed for the India region, Google
+    News India (https://news.google.com/rss/search?q=...&gl=IN) for the company,
+    and the Economic Times markets feed, kept only where it names a stock you
+    watch. SEC is skipped: it has no Indian companies.
   - SEC EDGAR filings Atom feed for the company (8-K by default: earnings,
     executive changes, deals, restatements):
     https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK=<CIK>&type=8-K&count=10&output=atom
@@ -113,6 +117,8 @@ def _market():
 
 MARKET = _market()
 INDIA = MARKET == "IN"
+GNEWS = "https://news.google.com/rss/search?q=%s&hl=en-IN&gl=IN&ceid=IN:en"
+ET_MARKETS = "https://economictimes.indiatimes.com/markets/rssfeeds/1977021501.cms"
 if INDIA:
     YAHOO = "https://feeds.finance.yahoo.com/rss/2.0/headline?s=%s&region=IN&lang=en-IN"
 
@@ -271,8 +277,8 @@ def parse_time(value):
     return d.astimezone(_dt.timezone.utc)
 
 
-def parse_rss(data, ticker):
-    """Yahoo headline RSS -> items."""
+def parse_rss(data, ticker, source="Yahoo Finance"):
+    """Headline RSS (Yahoo, Google News, Economic Times) -> items."""
     try:
         root = ET.fromstring(data)
     except ET.ParseError as exc:
@@ -282,7 +288,13 @@ def parse_rss(data, ticker):
         title = _text(it, "title")
         link = _text(it, "link")
         guid = _text(it, "guid") or link
-        out.append({"id": "rss:" + guid, "source": "Yahoo Finance", "kind": "headline",
+        src = source
+        if source == "Google News":
+            pub = _text(it, "source")
+            src = "Google News (%s)" % pub if pub else source
+            if pub and title and title.endswith(" - " + pub):
+                title = title[:-len(" - " + pub)]
+        out.append({"id": "rss:" + guid, "source": src, "kind": "headline",
                     "ticker": ticker, "title": title, "summary": _text(it, "description"),
                     "link": link, "time": parse_time(_text(it, "pubDate"))})
     return out
@@ -362,6 +374,11 @@ def mention_patterns(watch):
     for t, name in watch.items():
         alts = [r"\(%s\)" % re.escape(t), r"\$%s\b" % re.escape(t),
                 r"\b(?:NYSE|NASDAQ|Nasdaq)\s*:\s*%s\b" % re.escape(t)]
+        if t.upper().endswith(INDIA_SUFFIXES):
+            base = t.rsplit(".", 1)[0]
+            # NSE: RELIANCE, (TCS), and the symbol in capitals as Indian headlines write it
+            alts += [r"\b(?:NSE|BSE)\s*:\s*%s\b" % re.escape(base), r"\(%s\)" % re.escape(base),
+                     r"(?<![\w&-])%s(?![\w&-])" % re.escape(base)]
         if name and len(name) >= 4:
             alts.append(r"\b%s\b" % re.escape(name).replace(r"\ ", r"[\s-]"))
         pats[t] = re.compile("|".join(alts))
@@ -419,6 +436,24 @@ def collect(fetcher, watch, state, sec=True, forms=("8-K",), count=10, errors=No
             items += parse_rss(fetcher.get(YAHOO % urllib.parse.quote(yahoo_symbol(t), safe=""), "yahoo-%s.xml" % t), t)
         except NewsError as exc:
             errors.append("headlines for %s: %s" % (t, exc))
+    indian = sorted(t for t in watch if t.upper().endswith(INDIA_SUFFIXES))
+    for t in indian:
+        who = re.sub(r"\s+(?:Limited|Ltd\.?)$", "", watch.get(t) or t.rsplit(".", 1)[0], flags=re.I)
+        q = '"%s" (NSE OR BSE OR shares OR stock) when:3d' % who
+        try:
+            items += parse_rss(fetcher.get(GNEWS % urllib.parse.quote(q, safe=""),
+                                           "gnews-%s.xml" % t), t, "Google News")
+        except NewsError as exc:
+            errors.append("Google News for %s: %s" % (t, exc))
+    if indian:
+        try:
+            market = parse_rss(fetcher.get(ET_MARKETS, "et-markets.xml"), None, "Economic Times")
+            pats = mention_patterns({t: watch.get(t) for t in indian})
+            items += [it for it in market
+                      if any(rx.search("%s %s" % (it["title"], it.get("summary") or ""))
+                             for rx in pats.values())]
+        except NewsError as exc:
+            errors.append("Economic Times markets feed: %s" % exc)
     if sec and all(t.upper().endswith(INDIA_SUFFIXES) for t in watch):
         sec = False  # nothing to look up on SEC EDGAR
     if sec:
@@ -551,6 +586,8 @@ def _main(argv=None):
     errors = []
     ua = sec_user_agent(args.user_agent, args.config)
     sec = not args.no_sec
+    if sec and all(t.upper().endswith(INDIA_SUFFIXES) for t in watch):
+        sec = False  # SEC EDGAR has no NSE / BSE companies: nothing to warn about
     if sec and not ua and not args.offline:
         errors.append("SEC filings skipped: set sec_user_agent in trader/config.json or "
                       "SEC_USER_AGENT (\"Your Name you@example.com\") to include them")
