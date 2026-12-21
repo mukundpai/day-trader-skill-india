@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="250" viewBox="0 0 1200 250" role="img" aria-label="The eight skills of one trade">
+<title>The eight skills of one trade</title>
+<style>
+text{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Helvetica,Arial,sans-serif;fill:#e8edf5}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}
+.muted{fill:#94a0b8}
+
+.flowline{animation:dash 1.2s linear infinite}
+@keyframes dash{to{stroke-dashoffset:-24}}
+.node{animation:rise .6s ease-out both}
+.n0{animation-delay:0.00s}.n1{animation-delay:0.12s}.n2{animation-delay:0.24s}.n3{animation-delay:0.36s}.n4{animation-delay:0.48s}.n5{animation-delay:0.60s}.n6{animation-delay:0.72s}.n7{animation-delay:0.84s}
+@keyframes rise{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}
+.pulse{opacity:0;animation:travel 6s ease-in-out 1s infinite}
+@keyframes travel{0%{transform:translateX(0);opacity:0}5%{opacity:1}90%{opacity:1}100%{transform:translateX(1020px);opacity:0}}
+.lock{animation:blink 6s ease-in-out 1s infinite}
+@keyframes blink{0%,85%{opacity:.45}92%,100%{opacity:1}}
+
+@media (prefers-reduced-motion: reduce){*{animation:none!important}}
+</style>
+<defs>
+<linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#0b1020"/><stop offset="1" stop-color="#131c33"/></linearGradient>
+<filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+</defs>
+<rect width="1200" height="250" rx="18" fill="url(#bg)"/>
+<rect x="0.5" y="0.5" width="1199" height="249" rx="18" fill="none" stroke="#2a3552"/>
+<text x="40" y="50" font-size="22" font-weight="700">One trade, eight skills</text>
+<text x="40" y="76" font-size="15" class="muted">Each skill writes a file in trader/ that the next one reads. Nothing reaches a broker without your yes.</text>
+<line x1="90" y1="120" x2="1110" y2="120" stroke="#2a3552" stroke-width="4" stroke-linecap="round"/>
+<line class="flowline" x1="90" y1="120" x2="1110" y2="120" stroke="#ff9933" stroke-width="4" stroke-linecap="round" stroke-dasharray="10 14"/>
+<g class="node n0"><circle cx="90.0" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="90.0" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">1</text><text x="90.0" y="172" font-size="15" font-weight="700" text-anchor="middle">scanner</text><text x="90.0" y="192" font-size="12.5" text-anchor="middle" class="muted">find setups</text></g>
+<g class="node n1"><circle cx="235.7" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="235.7" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">2</text><text x="235.7" y="172" font-size="15" font-weight="700" text-anchor="middle">news</text><text x="235.7" y="192" font-size="12.5" text-anchor="middle" class="muted">what moved it</text></g>
+<g class="node n2"><circle cx="381.4" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="381.4" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">3</text><text x="381.4" y="172" font-size="15" font-weight="700" text-anchor="middle">entry</text><text x="381.4" y="192" font-size="12.5" text-anchor="middle" class="muted">the moment</text></g>
+<g class="node n3"><circle cx="527.1" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="527.1" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">4</text><text x="527.1" y="172" font-size="15" font-weight="700" text-anchor="middle">exit</text><text x="527.1" y="192" font-size="12.5" text-anchor="middle" class="muted">stop + target</text></g>
+<g class="node n4"><circle cx="672.9" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="672.9" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">5</text><text x="672.9" y="172" font-size="15" font-weight="700" text-anchor="middle">time machine</text><text x="672.9" y="192" font-size="12.5" text-anchor="middle" class="muted">10,000 replays</text></g>
+<g class="node n5"><circle cx="818.6" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="818.6" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">6</text><text x="818.6" y="172" font-size="15" font-weight="700" text-anchor="middle">budget</text><text x="818.6" y="192" font-size="12.5" text-anchor="middle" class="muted">size in ₹</text></g>
+<g class="node n6"><circle cx="964.3" cy="120" r="24" fill="#0a0f1d" stroke="#ff9933" stroke-width="3"/><text x="964.3" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#ff9933">7</text><text x="964.3" y="172" font-size="15" font-weight="700" text-anchor="middle">risk</text><text x="964.3" y="192" font-size="12.5" text-anchor="middle" class="muted">PASS / BLOCK</text></g>
+<g class="node n7"><circle cx="1110.0" cy="120" r="24" fill="#0a0f1d" stroke="#2fbf71" stroke-width="3"/><text x="1110.0" y="126" font-size="17" font-weight="800" text-anchor="middle" fill="#2fbf71">8</text><text x="1110.0" y="172" font-size="15" font-weight="700" text-anchor="middle">broker</text><text x="1110.0" y="192" font-size="12.5" text-anchor="middle" class="muted">your yes</text></g>
+<g class="lock"><rect x="1124" y="76" width="20" height="16" rx="3" fill="#2fbf71"/><path d="M1128 76 v-5 a6 6 0 0 1 12 0 v5" fill="none" stroke="#2fbf71" stroke-width="2.5"/></g>
+<circle class="pulse" cx="90" cy="120" r="7" fill="#ffffff" filter="url(#glow)"/>
+<text x="600" y="232" font-size="13" text-anchor="middle" class="muted">on a schedule: alerts (stop, target, flat by 15:15) · news · analyst (US) · pelosi (US)</text>
+</svg>

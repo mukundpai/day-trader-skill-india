@@ -1,5 +1,195 @@
 # The Day Trader skill
 
+<p align="center">
+  <img src=".github/assets/hero.svg" alt="Day Trader skill, India edition: 11 Claude skills that scan the Nifty 50, time the entry, replay it 10,000 times and size it in rupees" width="100%">
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
+  <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
+  <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
+  <img src="https://img.shields.io/badge/tests-335%20offline-2fbf71?style=for-the-badge" alt="335 offline tests">
+  <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
+  <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
+</p>
+
+<p align="center">
+  <a href="#quick-start-india"><b>Quick start</b></a> ·
+  <a href="#a-trading-day-on-indian-time"><b>The day</b></a> ·
+  <a href="#one-trade-eight-skills"><b>The skills</b></a> ·
+  <a href="#the-time-machine"><b>Time Machine</b></a> ·
+  <a href="#your-starter-config"><b>Config</b></a> ·
+  <a href="#honest-limits"><b>Limits</b></a> ·
+  <a href="#the-original-pack-us"><b>US original</b></a>
+</p>
+
+The India edition of [Jake Schincariol's Day Trader skill](https://github.com/Jakeschincariol/day-trader-skill):
+the same 11 Claude skills, made to work on the **NSE**. Indian symbols (`RELIANCE.NS`), Indian
+time (9:15 to 3:30 IST), the NSE holiday list, the **Nifty 50** as the scan list, rupee sizing and
+**Zerodha Kite** tickets. Free, MIT, no signup, no API key: plain Python on free public data.
+
+> [!IMPORTANT]
+> Nothing in this pack can place an order on its own. Every trade needs your typed **yes**, and
+> paper mode (nothing sent) is the default.
+
+## Quick start (India)
+
+**1. Install** in Claude Code:
+
+```
+/plugin marketplace add mukundpai/day-trader-skill-india
+/plugin install day-trader-skill@day-trader-skill
+```
+
+or copy the folders: `git clone https://github.com/mukundpai/day-trader-skill-india.git`, then
+`cp -r day-trader-skill-india/trader-* ~/.claude/skills/`. Python 3.8+, nothing to pip install.
+
+**2. Point it at India.** Copy `trader-budget/config.india.example.json` to `trader/config.json`.
+The one line that matters is `"market": "IN"` (or `export TRADER_MARKET=IN`).
+
+**3. Pick the list, then trade the day:**
+
+```bash
+python3 trader-scanner/scan.py universe                    # the Nifty 50 -> trader/universe.txt
+python3 trader-scanner/scan.py universe --index banknifty  # or the 14 Bank Nifty stocks
+python3 trader-scanner/scan.py daily                       # before 9:15: daily setups
+python3 trader-scanner/scan.py orb                         # after 9:35: opening-range breakouts
+```
+
+Then in Claude: `/trader-entry RELIANCE.NS`, `/trader-exit`, `/trader-timemachine`,
+`/trader-budget`, `/trader-risk`, `/trader-broker`. Always write the `.NS`: a bare `RELIANCE` is a
+US ticker that does not exist.
+
+## A trading day on Indian time
+
+<p align="center"><img src=".github/assets/day.svg" alt="The NSE day in IST: pre-open, the 9:15 to 9:30 opening range, entries from 9:30 to 14:45, flat by 15:15, brokers' MIS square-off around 3:20, close at 3:30" width="100%"></p>
+
+| time (IST) | what happens | skill |
+| --- | --- | --- |
+| before 9:15 | daily setups: 20-day breakout, bull flag, reclaimed the 20-day average, oversold, oversold bounce | `/trader-scanner` |
+| 9:15 to 9:30 | the opening range forms (first three 5-minute bars) | `/trader-scanner`, `/trader-entry` |
+| 9:30 to 14:45 | new entries allowed; the first close above the range is the trigger | `/trader-entry`, `/trader-risk` |
+| 14:45 to 15:15 | no new entries, manage what is open | `/trader-alerts` |
+| 15:15 | flat by: every day trade closes, before the brokers' MIS auto square-off | `/trader-alerts`, `/trader-broker` |
+
+## One trade, eight skills
+
+<p align="center"><img src=".github/assets/flow.svg" alt="The flow: scanner, news, entry, exit, time machine, budget, risk, broker. Nothing reaches a broker without your yes." width="100%"></p>
+
+| | command | job | in India mode |
+| --- | --- | --- | --- |
+| 1 | `/trader-scanner` | Chart Scanner | scans the Nifty 50 (or any list), 9:15 opening range |
+| 2 | `/trader-news` | News Monitor | Yahoo headlines for India; SEC filings skipped |
+| 3 | `/trader-entry` | Entry Timer | watches the 5-minute bars on IST, tells you the moment |
+| 4 | `/trader-exit` | Exit Planner | stop and target before you enter, flat by 15:15 |
+| 5 | `/trader-timemachine` | Time Machine | 10,000 replays from the stock's own NSE bars, ending at 15:15 |
+| 6 | `/trader-budget` | Budget Manager | sizes in rupees, whole shares, your max loss per trade |
+| 7 | `/trader-risk` | Risk Manager | accepts `.NS` / `.BO` tickers, IST entry window, rupee limits |
+| 8 | `/trader-broker` | Order Executor | Zerodha Kite tickets; with paper on, you place it yourself |
+| | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
+| | `/trader-analyst` | Earnings Analyst | US only (SEC filings) |
+| | `/trader-pelosi` | Pelosi Tracker | US only (US Congress) |
+
+## The Time Machine
+
+<p align="center"><img src=".github/assets/timemachine.svg" alt="The Time Machine: replayed paths from the entry to the target or the stop, and the counts: target first, stop first, neither" width="100%"></p>
+
+Before you risk a rupee, it replays the rest of the day 10,000 times, each 5-minute bar drawn from
+the stock's own bars at that time of day over its last 60 NSE sessions. Then it re-runs the same
+rule on those 60 real days. It tells you how often the target came first, how often the stop came
+first, and when the answer is close to a coin flip, it says so. That is the point: a good tool also
+tells you which trades are not worth your money. The numbers in the picture are an example run.
+
+## Your starter config
+
+`trader-budget/config.india.example.json` starts small and on paper:
+
+```json
+{
+  "market": "IN",
+  "budget": 15000,
+  "max_loss_per_trade_usd": 500,
+  "max_daily_loss_usd": 1000,
+  "max_position_pct": 75,
+  "flat_by": "15:15",
+  "broker": "kite",
+  "paper": true
+}
+```
+
+The `*_usd` keys keep their names but hold rupees in India mode. With this config a breakout on a
+Rs 1,259 stock with a Rs 7.40 stop gets **8 shares** (the 75 % position cap binds first), so the
+loss at the stop is about Rs 59, well under the Rs 500 limit. Two losing trades (Rs 1,000) end the
+day.
+
+<details>
+<summary><b>US vs India: everything that changes</b></summary>
+
+| | US (default) | India (`"market": "IN"`) |
+| --- | --- | --- |
+| symbols | `TSLA`, `BRK.B` | `RELIANCE.NS`, `BAJAJ-AUTO.NS`, `M&M.NS` (BSE: `500325.BO`), sent to Yahoo as they are |
+| clock | New York, 9:30 to 4:00, daylight saving | IST (UTC+5:30), 9:15 to 3:30, no daylight saving |
+| holidays | NYSE 2026 and 2027, early closes | NSE 2026 (circulars NSE/CMTR/71775 and 72260), no early closes |
+| opening range | 9:30 to 9:45 | 9:15 to 9:30 |
+| entries | 9:45 to 3:30 | 9:30 to 2:45 |
+| flat by | 3:55 PM | 3:15 PM, before the brokers' MIS auto square-off |
+| scan list | every US stock (Nasdaq Trader) | the Nifty 50, Bank Nifty, or your own file |
+| money | dollars | rupees in Indian grouping (Rs 1,00,000) |
+| broker | Alpaca (paper by default) | Zerodha Kite MCP; with `"paper": true` nothing is sent |
+| news | Yahoo + SEC 8-Ks | Yahoo (India region); SEC skipped |
+
+US stays the default, and every US test still passes.
+
+</details>
+
+<details>
+<summary><b>Zerodha Kite: how orders work</b></summary>
+
+Add Zerodha's official Kite MCP server (`https://mcp.kite.trade/mcp`) as a connector in Claude and
+set its order tool to "Needs approval".
+
+- **Kite has no paper account.** With `"paper": true` (the default) nothing is ever sent: the
+  ticket tells you what to place yourself in the Kite app.
+- With `"paper": false` the ticket shows the exact arguments for Kite's `orders` tool: the entry
+  (MIS, market or limit), then an SL-M stop-loss once the entry fills. Kite has no OCO for intraday
+  orders, so the take-profit is watched by `/trader-alerts`.
+- Your yes, Claude's "Allow once" card and Kite's own approval form all come first.
+
+</details>
+
+<details>
+<summary><b>The prompt that made this edition</b></summary>
+
+```
+Make this work for the Indian market. Keep .NS symbols as they are. Use Indian time, with the
+market open at 9:15 and closing at 3:30. Use the NSE holiday list. Close every day trade by
+3:15. Don't change anything else, and run the project's tests when you're done.
+```
+
+Beyond that prompt, this edition also fixes the reverse symbol mapping (Yahoo's `BAJAJ-AUTO.NS`
+came back as `BAJAJ.AUTO.NS`), the clock's whole-hour offsets (IST is +5:30), the risk manager's
+five-letter ticker limit, and an unencoded `&` in `M&M.NS` that silently dropped 10 of the 50
+Nifty stocks from a live scan.
+
+</details>
+
+## Honest limits
+
+> [!WARNING]
+> **Most intraday traders lose money.** SEBI's July 2024 study found about 7 in 10 individual
+> intraday traders in the equity cash segment made a net loss in FY2022-23. This pack shows you the
+> odds; it does not change them. Run it on paper for a few weeks before real money.
+
+- **Free, delayed data.** Yahoo's NSE bars can lag in a fast market. Not for scalping.
+- **Stocks only.** No Nifty or Bank Nifty index trading, no futures, no options.
+- **2026 holidays only.** NSE publishes each year's list in December; add 2027 to `NSE_HOLIDAYS`
+  when it is out. Muhurat sessions are not modelled.
+- **Index lists change** every March and September: check niftyindices.com and edit
+  `trader-scanner/lists/`.
+- **Taxes.** Intraday profit is taxed as speculative business income. Nothing here is tax advice.
+
+## The original pack (US)
+
 11 Claude skills for day trading: scan thousands of charts, track breaking news, time every entry and exit, and replay every outcome before you risk a dollar.
 
 Free, MIT, no signup, no API key. The tools are plain Python that read free
@@ -16,83 +206,10 @@ past day the same setup fired, and tells you the honest odds.
 And no trade goes through until you say yes. Nothing in this pack can place
 an order on its own. Paper trading is the default.
 
-## India edition (NSE)
+<details>
+<summary><b>Install, the eleven skills, the Tesla example and every tool (US)</b></summary>
 
-This copy also runs on the Indian market. Turn it on with one line in `trader/config.json`:
-
-```json
-{ "market": "IN" }
-```
-
-or `export TRADER_MARKET=IN`. US stays the default, and the US tests still pass.
-
-What changes in India mode:
-
-| | US (default) | India |
-| --- | --- | --- |
-| symbols | `TSLA`, `BRK.B` | `RELIANCE.NS`, `BAJAJ-AUTO.NS`, `M&M.NS` (BSE: `500325.BO`), sent to Yahoo as they are |
-| clock | New York, 9:30 to 4:00, daylight saving | IST (UTC+5:30), 9:15 to 3:30, no daylight saving |
-| holidays | NYSE 2026 and 2027, early closes | NSE 2026 (NSE/CMTR/71775 and 72260), no early closes |
-| opening range | 9:30 to 9:45 | 9:15 to 9:30 |
-| entries | 9:45 to 3:30 | 9:30 to 2:45 |
-| flat by | 3:55 PM | 3:15 PM, before the brokers' MIS auto square-off |
-| scan list | every US stock (Nasdaq Trader) | the Nifty 50 (`trader-scanner/lists/nifty50.txt`), or `banknifty`, or your own file |
-| money | dollars, $50 max loss | rupees in Indian grouping, Rs 1,000 max loss on a Rs 1,00,000 account |
-| broker | Alpaca (paper by default) | Zerodha Kite MCP; with `"paper": true` nothing is sent, you place it in your app |
-| news | Yahoo + SEC 8-Ks | Yahoo (India region); SEC skipped |
-
-Install the India edition (same commands as below, this repo's name):
-
-```
-/plugin marketplace add mukundpai/day-trader-skill-india
-/plugin install day-trader-skill@day-trader-skill
-```
-
-or copy the folders: `git clone https://github.com/mukundpai/day-trader-skill-india.git`, then
-`cp -r day-trader-skill-india/trader-* ~/.claude/skills/`.
-
-Set it up:
-
-1. Install the skills, then copy `trader-budget/config.india.example.json` to
-   `trader/config.json`. It starts small: a Rs 15,000 budget, Rs 500 max loss a trade, Rs 1,000
-   a day, paper only. Without a config the defaults assume a Rs 1,00,000 account.
-2. `python3 trader-scanner/scan.py universe` writes the Nifty 50 to `trader/universe.txt`
-   (`--index banknifty` for the 14 Bank Nifty stocks, or any file with one `SYMBOL.NS` a line).
-3. The day: `scan.py daily` before 9:15, `scan.py orb` after 9:35, then `/trader-entry
-   RELIANCE.NS`, `/trader-exit`, `/trader-timemachine`, `/trader-budget`, `/trader-risk`,
-   `/trader-broker`.
-
-The prompt that made this edition, if you want to do it yourself on the original repo:
-
-```
-Make this work for the Indian market. Keep .NS symbols as they are. Use Indian time, with the
-market open at 9:15 and closing at 3:30. Use the NSE holiday list. Close every day trade by
-3:15. Don't change anything else, and run the project's tests when you're done.
-```
-
-Honest limits:
-
-- **The data is free and delayed.** Yahoo's NSE bars can lag in a fast market. This is not
-  for scalping.
-- **It trades stocks only.** No Nifty or Bank Nifty index trading, no futures, no options.
-- **The holiday list is 2026 only.** NSE publishes each year's list in December; add 2027 to
-  `NSE_HOLIDAYS` when it is out. Muhurat trading sessions are not modelled.
-- **The index lists change** every March and September. Check niftyindices.com and edit
-  `trader-scanner/lists/`.
-- **The earnings analyst and the Pelosi tracker stay US-only** (SEC filings, US Congress).
-- **Kite has no paper trading.** Keep `"paper": true` until you trust the process: then the
-  pack is your research desk, and you place the trade yourself in your own app.
-- **Most intraday traders lose money.** SEBI's July 2024 study found about 7 in 10 individual
-  intraday traders in the equity cash segment made a net loss in FY2022-23. Intraday profit is
-  taxed as speculative business income. Nothing here is advice; talk to a SEBI-registered
-  adviser if you need it.
-
-> **Looking for the original Trader skill?** Copy an investor's 13F, the
-> stock screener, tax lots and rebalancing live in
-> [github.com/Jakeschincariol/trader-skill](https://github.com/Jakeschincariol/trader-skill).
-> This repo is its day-trading sequel: the Trader skill v2.
-
-## Install
+### Install
 
 Paste this into Claude:
 
@@ -128,7 +245,7 @@ The tools need Python 3.8 or newer. Nothing to pip install. The SEC tools
 email in `trader/config.json` (`"sec_user_agent": "Your Name you@example.com"`)
 or in the `SEC_USER_AGENT` environment variable.
 
-## The eleven
+### The eleven
 
 | command | job | what it does |
 | --- | --- | --- |
@@ -144,7 +261,7 @@ or in the `SEC_USER_AGENT` environment variable.
 | `/trader-analyst` | Earnings Analyst | Reads earnings reports and sums up what changed. |
 | `/trader-pelosi` | Pelosi Tracker | Reads Congress's stock-trade disclosures the minute they are filed. |
 
-## How to use it
+### How to use it
 
 Everything lands in a `trader/` folder in your project, and each skill reads
 what the last one wrote:
@@ -191,7 +308,7 @@ An example, the trade in the reel: Tesla, Monday October 19 2026, real data.
 9. **`/trader-alerts`** rings on the stop, the target and at 3:55 PM to
    flatten whatever is still open.
 
-## The tools
+### The tools
 
 All standard-library Python. The data tools read public endpoints and are
 polite about it.
@@ -222,6 +339,8 @@ The tests run offline, on fixtures cut from real data: TSLA's 5-minute bars
 for the 60 days to October 19 2026, the 10:15 AM opening-range scan, Yahoo's
 TSLA headlines that morning, the House Clerk's 2026 index, real PTR text and
 real XBRL facts. They reproduce every number in the example above.
+
+</details>
 
 ## Fine print
 
@@ -270,18 +389,22 @@ wash sales likely. Nothing here is tax advice.
 ## Files
 
 ```
-trader-scanner/     SKILL.md, scan.py
+trader-scanner/     SKILL.md, scan.py, lists/nifty50.txt, lists/banknifty.txt
 trader-news/        SKILL.md, news.py
 trader-entry/       SKILL.md, entry.py
 trader-exit/        SKILL.md, exit.py
 trader-timemachine/ SKILL.md, timemachine.py
 trader-risk/        SKILL.md, check.py
-trader-budget/      SKILL.md, size.py, config.example.json, targets.example.json
+trader-budget/      SKILL.md, size.py, config.example.json, config.india.example.json,
+                    targets.example.json
 trader-broker/      SKILL.md, ticket.py, claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py
-tests/              unittest suite + offline fixtures
+tests/              unittest suite + offline fixtures (test_india.py: the NSE edition)
+.github/assets/     the animated SVGs on this page
 ```
 
-MIT. Made by [Jake Schincariol](https://opusjake.ai). India edition (NSE hours, holidays, symbols, rupees, Zerodha Kite tickets) adapted from his MIT-licensed original.
+MIT. Made by [Jake Schincariol](https://opusjake.ai). India edition (NSE hours, holidays, symbols,
+rupees, Zerodha Kite tickets) by [mukundpai](https://github.com/mukundpai), adapted from his
+MIT-licensed original.
