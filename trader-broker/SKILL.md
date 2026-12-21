@@ -200,21 +200,38 @@ buttons: Allow once, Deny. Allow once sends it to the paper account. The
 - Never calls `close_all_positions`, `cancel_all_orders`, option or crypto order tools on its own.
 - Never promises a fill price: a market order and a stop fill at whatever the market gives.
 
-## India (NSE): Zerodha Kite
+## India (NSE): Groww, by hand
 
-In India mode the default broker is `"kite"`, Zerodha's official Kite MCP server
-(https://mcp.kite.trade/mcp, source at github.com/zerodha/kite-mcp-server). Add it in Claude as a
-connector and sign in with your Zerodha account. Set its order tool to "Needs approval".
+In India mode the default broker is `"groww"`: **by hand, nothing is ever sent**. The user
+places every trade themselves in the Groww app; this skill gives them the plan, sized to their
+capital and limits, and logs what they did. Never connect to Groww, never call an order tool for
+it, and never suggest automating it: the user has chosen to trade by hand. (`"broker": "manual"`
+works the same for any other app.)
 
-- **Kite has no paper account.** With `"paper": true` (the default) nothing is ever sent: the
-  ticket tells you what to place yourself in the Kite app, and a yes only logs it. That is the
-  safer way to start.
-- With `"paper": false`, the ticket shows the exact arguments for the Kite `orders` tool
-  (`mode` place, `exchange` NSE, `tradingsymbol` RELIANCE, `product` MIS, `quantity`). A
-  bracket becomes the entry plus an SL-M stop-loss placed once the entry fills; the
-  take-profit is not sent (Kite has no OCO for intraday orders), so trader-alerts rings at the
-  target. Your yes, Claude's Allow once card and Kite's own approval form all come first.
-- MIS positions are squared off by Zerodha around 3:20 PM; the plan is flat by 15:15.
+```bash
+python3 "${CLAUDE_SKILL_DIR}/ticket.py" sheet          # the day's trade sheet
+python3 "${CLAUDE_SKILL_DIR}/ticket.py" show           # one ticket per trade, in plain words
+```
+
+- **The daily trade sheet** (`sheet`): the capital block (budget, max loss a trade, max loss
+  today, trades allowed, what is already at risk today and what is left), then each trade:
+  entry, stop-loss, target, capital used and its share of the budget, rupees at risk at the
+  stop against the per-trade limit, rupees at the target and the reward:risk, the risk check's
+  PASS or BLOCK, and **SKIP IT** with the reason for a blocked one. Show it as it is.
+- **How to place it** (from `show`): an intraday order in the Groww app (market or the limit
+  price), then the stop-loss and target once it fills. If the app offers a stop-loss and target
+  on the intraday order, use them; otherwise the user places the stop-loss sell and
+  `/trader-alerts` watches the target.
+- **A yes only logs it.** When the user says they took a trade, record it (`approve`, then
+  `result --status placed`, then `fill` with their price), so the sheet's "taken today" and the
+  risk manager's daily limits stay true.
+- Intraday positions are squared off by the broker near the close; the plan is flat by 15:15.
+
+Zerodha users who do want Claude to place orders can set `"broker": "kite"` (Zerodha's official
+Kite MCP server, https://mcp.kite.trade/mcp): with `"paper": true` nothing is sent; with
+`"paper": false` the ticket shows the exact arguments for Kite's `orders` tool (an MIS entry, then
+an SL-M stop once it fills; Kite has no OCO for intraday orders). Your yes, Claude's Allow once
+card and Kite's own approval form all come first.
 
 ## Safety
 

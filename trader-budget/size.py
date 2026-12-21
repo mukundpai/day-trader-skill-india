@@ -113,14 +113,14 @@ def _market():
 
 MARKET = _market()
 INDIA = MARKET == "IN"
-ORDER_SHAPE = ("trader-broker turns it into a Zerodha Kite ticket" if INDIA
+ORDER_SHAPE = ("trader-broker turns it into a trade sheet you place by hand" if INDIA
                else "place_stock_order arguments")
 if INDIA:
     # NSE hours, whole shares (no fractional shares in India), and limits sized for a Rs 1,00,000
     # account (the *_usd keys are in your account's currency): Rs 1,000 max loss a trade (1 %).
     DEFAULTS = dict(DEFAULTS, max_order_usd=80000, min_order_usd=100, max_loss_per_trade_usd=1000,
                     max_daily_loss_usd=3000, no_entries_before="09:30", no_entries_after="14:45",
-                    flat_by="15:15", fractional=False, broker="kite")
+                    flat_by="15:15", fractional=False, broker="groww")
 
 
 class SizeError(Exception):

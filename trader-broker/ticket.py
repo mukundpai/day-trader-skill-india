@@ -82,7 +82,7 @@ def _market():
 MARKET = _market()
 INDIA = MARKET == "IN"
 if INDIA:
-    DEFAULT_BROKER = "kite"  # Zerodha's official Kite MCP server; "paper": true still sends nothing
+    DEFAULT_BROKER = "groww"  # by hand in the Groww app: nothing is ever sent ("kite" for Zerodha's MCP)
     FLAT_BY = "15:15"
 
 
@@ -208,6 +208,124 @@ def tool_input(order):
         if k in order and order[k] is not None:
             out[k] = _str_num(order[k]) if k in STRING_FIELDS else order[k]
     return out
+
+
+# Brokers you place orders with by hand: the tool never sends anything to them.
+MANUAL_BROKERS = {"groww": "Groww", "manual": "your broker"}
+
+
+def _lim(cfg, name):
+    """A money limit from the config: the rupee name (_inr) first, then the US name (_usd)."""
+    for k in (name + "_inr", name + "_usd"):
+        if _f(cfg.get(k)) is not None:
+            return _f(cfg[k])
+    return None
+
+
+def manual_lines(order, broker):
+    """What to do by hand, in plain words: nothing is sent to any broker."""
+    app = MANUAL_BROKERS.get(broker, "your broker")
+    side = str(order.get("side", "")).upper()
+    q = _str_num(order.get("qty"))
+    sym = str(order.get("symbol", "?")).upper()
+    base = sym.rsplit(".", 1)[0] if sym.endswith((".NS", ".BO")) else sym
+    typ = str(order.get("type", "market")).lower()
+    how = "limit %s" % _p(order["limit_price"]) if typ == "limit" and order.get("limit_price") else "market"
+    out = ["  BY HAND, nothing is sent: in the %s app, %s %s %s, intraday, %s." % (app, side, q, base, how)]
+    stop, target = order.get("stop_loss_stop_price"), order.get("take_profit_limit_price")
+    if stop is not None or target is not None:
+        out.append("  Once it fills, set the exit: %s%s%s." % (
+            "stop-loss %s" % _p(stop) if stop is not None else "",
+            " and " if stop is not None and target is not None else "",
+            "target %s" % _p(target) if target is not None else ""))
+        out.append("  (Use the app's stop-loss / target on the intraday order if it offers them; otherwise")
+        out.append("  place the stop-loss sell yourself and watch the target with trader-alerts.)")
+    return out
+
+
+def _today_records(state, today):
+    return [r for r in (state or {}).get("orders", [])
+            if r.get("date") == today and r.get("status") in ("approved", "placed", "filled")]
+
+
+def daily_sheet(orders, cfg, risk, state, today):
+    """The day's plan on one page: capital, limits, and each trade by hand."""
+    budget = _f(cfg.get("budget"))
+    per_trade = _lim(cfg, "max_loss_per_trade")
+    per_day = _lim(cfg, "max_daily_loss")
+    max_trades = cfg.get("max_trades_per_day")
+    taken = [r for r in _today_records(state, today) if r.get("kind", "entry") == "entry"]
+    used = sum(_f(r.get("max_loss")) or 0 for r in taken)
+    broker = str(cfg.get("broker", DEFAULT_BROKER)).lower()
+    app = MANUAL_BROKERS.get(broker, broker.title() if broker else "your broker")
+    out = ["DAILY TRADE SHEET for %s. Place each trade yourself in the %s app: nothing is sent."
+           % (today, app), ""]
+    out.append("Capital")
+    out.append("  budget %s | max loss a trade %s | max loss today %s | at most %s trades"
+               % (_money(budget) if budget else "-", _money(per_trade) if per_trade else "-",
+                  _money(per_day) if per_day else "-", max_trades if max_trades else "-"))
+    out.append("  taken today: %d trade%s | %s at risk%s" % (
+        len(taken), "" if len(taken) == 1 else "s", _money(used),
+        " | %s of today's loss limit left" % _money(max(per_day - used, 0)) if per_day else ""))
+    out.append("  entries %s to %s, flat by %s (IST in India mode)" % (
+        cfg.get("no_entries_before", "-"), cfg.get("no_entries_after", "-"), cfg.get("flat_by", FLAT_BY)))
+    out.append("")
+    total_cap = total_risk = 0.0
+    n = 0
+    for i, o in enumerate(orders, 1):
+        ready, label, rv = status_of(o, risk, state, today)
+        side = str(o.get("side", "")).upper()
+        q = _f(o.get("qty"))
+        plan = o.get("plan") or {}
+        entry = _f(o.get("limit_price")) or _f(plan.get("entry"))
+        stop, target = _f(o.get("stop_loss_stop_price")) or _f(plan.get("stop")), \
+            _f(o.get("take_profit_limit_price")) or _f(plan.get("target"))
+        loss, _ = max_loss(o)
+        verdict = (rv or {}).get("verdict") or "not checked"
+        out.append("%d. %s %s %s  [risk check: %s]" % (i, side, _str_num(o.get("qty")),
+                                                       str(o.get("symbol", "?")).upper(), verdict))
+        typ = str(o.get("type", "market")).lower()
+        out.append("   entry      %s" % ("limit %s" % _p(entry) if typ == "limit" and entry
+                                         else "market (about %s)" % _p(entry) if entry else "market"))
+        if stop:
+            out.append("   stop-loss  %s" % _p(stop))
+        if target:
+            out.append("   target     %s" % _p(target))
+        if q and entry:
+            cap = q * entry
+            out.append("   capital    %s%s" % (_money(round(cap, 2)), " (%d%% of the budget)"
+                                                % round(100 * cap / budget) if budget else ""))
+            if side == "BUY":
+                total_cap += cap
+        if loss is not None:
+            line = "   at risk    %s if the stop fills at %s" % (_money(loss), _p(stop))
+            if per_trade:
+                line += " (limit %s)" % _money(per_trade)
+            out.append(line)
+            total_risk += loss
+        if q and entry and target:
+            gain = round(abs(target - entry) * q, 2)
+            rr = abs(target - entry) / abs(entry - stop) if stop and entry != stop else None
+            out.append("   reward     %s at the target%s" % (_money(gain),
+                                                            ", %.1f : 1" % rr if rr else ""))
+        if o.get("why"):
+            out.append("   why        %s" % o["why"])
+        if verdict != "PASS":
+            out.append("   SKIP IT: %s" % label)
+        n += 1
+        out.append("")
+    out.append("If every trade on this sheet is taken: %s of capital, %s at risk if every stop is hit%s."
+               % (_money(round(total_cap, 2)), _money(round(total_risk, 2)),
+                  " (today's loss limit is %s)" % _money(per_day) if per_day else ""))
+    out.append("After a fill, tell Claude the price so it is logged (ticket.py fill). Close everything "
+               "by %s. Not financial advice." % cfg.get("flat_by", FLAT_BY))
+    return "\n".join(out)
+
+
+def cmd_sheet(a):
+    orders, cfg, risk, state, today, now = _load(a)
+    print(daily_sheet(orders, cfg, risk, state, today))
+    return 0
 
 
 def kite_calls(order):
@@ -425,6 +543,8 @@ def render(order, idx, total, cfg, risk, state, today):
     paper = cfg.get("paper", True)
     acct = "PAPER account" if paper else "LIVE ACCOUNT, REAL MONEY"
     name = {"ibkr": "Interactive Brokers", "kite": "Zerodha Kite"}.get(broker, "Alpaca")
+    if broker in MANUAL_BROKERS:
+        name, acct = MANUAL_BROKERS[broker].replace("your broker", "by hand"), "BY HAND (nothing is sent)"
     if broker == "kite" and paper:
         acct = "PAPER (Kite has no paper account: nothing is sent)"
     lines = ["ORDER %d of %d, %s, %s" % (idx, total, acct, name)]
@@ -440,6 +560,8 @@ def render(order, idx, total, cfg, risk, state, today):
         lines.append("  IBKR account, and it only goes to the market after you approve it there.")
     elif broker == "kite":
         lines += kite_lines(order, paper)
+    elif broker in MANUAL_BROKERS:
+        lines += manual_lines(order, broker)
     else:
         lines.append("  Claude will call place_stock_order with exactly:")
         for l in json.dumps(tool_input(order), indent=2).splitlines():
@@ -447,7 +569,7 @@ def render(order, idx, total, cfg, risk, state, today):
         if is_bracket(order):
             lines.append("  Alpaca places the entry, then the stop-loss and the take-profit as two orders")
             lines.append("  that cancel each other: when one fills, the other is canceled.")
-    if ready and broker == "kite" and paper:
+    if ready and (broker in MANUAL_BROKERS or (broker == "kite" and paper)):
         lines.append("  Reply \"yes\" to log it as taken (you place it yourself), or \"no\" to skip it.")
     elif ready:
         lines.append("  Reply \"yes\" to place this one order, or \"no\" to skip it.")
@@ -498,6 +620,12 @@ def ticket_json(order, idx, cfg, risk, state, today):
         return {"index": idx, "ready": ready and not err, "status": label if not err else "KITE CANNOT TAKE IT: " + err,
                 "plain": plain(order), "fingerprint": fingerprint(order), "paper": bool(cfg.get("paper", True)),
                 "broker": "kite", "tool": "orders", "tool_input": calls, "send": not cfg.get("paper", True),
+                "why": order.get("why", ""), "bracket": is_bracket(order), "max_loss": loss, "stop": stop}
+    if str(cfg.get("broker", DEFAULT_BROKER)).lower() in MANUAL_BROKERS:
+        return {"index": idx, "ready": ready, "status": label, "plain": plain(order),
+                "fingerprint": fingerprint(order), "paper": bool(cfg.get("paper", True)),
+                "broker": str(cfg.get("broker", DEFAULT_BROKER)).lower(), "tool": None, "tool_input": None,
+                "send": False, "by_hand": manual_lines(order, str(cfg.get("broker", DEFAULT_BROKER)).lower()),
                 "why": order.get("why", ""), "bracket": is_bracket(order), "max_loss": loss, "stop": stop}
     return {"index": idx, "ready": ready, "status": label, "plain": plain(order),
             "fingerprint": fingerprint(order), "paper": bool(cfg.get("paper", True)),
@@ -636,6 +764,10 @@ def cmd_approve(a):
     broker = str(cfg.get("broker", DEFAULT_BROKER)).lower()
     if broker == "ibkr":
         print("Now draft it with the Interactive Brokers connector; approve it in your IBKR account.")
+    elif broker in MANUAL_BROKERS:
+        print("Nothing is sent: place it yourself in the %s app if you take it." % MANUAL_BROKERS[broker])
+        print("Then: ticket.py result --index %d --status placed|failed, and ticket.py fill ... once it fills."
+              % a.index)
     elif broker == "kite" and cfg.get("paper", True):
         print("Kite has no paper account, so nothing is sent: place it yourself in the Kite app if you take it.")
         print("Then: ticket.py result --index %d --status placed|failed, and ticket.py fill ... once it fills."
@@ -756,7 +888,10 @@ def cmd_flatten(a):
     print("  1. trader-risk: check.py. A sell that only closes what you hold is never blocked by the daily")
     print("     limits or the entry window.")
     print("  2. ticket.py show, then the user's yes for this one order.")
-    if str(cfg.get("broker", DEFAULT_BROKER)).lower() == "kite":
+    if str(cfg.get("broker", DEFAULT_BROKER)).lower() in MANUAL_BROKERS:
+        print("  3. In the app, cancel any open stop-loss or target order for it first, then sell. Intraday")
+        print("     positions are squared off by the broker near the close anyway.")
+    elif str(cfg.get("broker", DEFAULT_BROKER)).lower() == "kite":
         print("  3. Cancel the open SL-M stop first (Kite orders tool: mode list, then mode cancel), or the")
         print("     stop can fire after you have sold. Zerodha squares off MIS positions around 3:20 PM anyway.")
     else:
@@ -803,6 +938,8 @@ def _main(argv=None):
     common(p)
     p.add_argument("--index", type=int)
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("sheet", help="the day's trade sheet: capital, limits, each trade to place by hand")
+    common(p)
     p = sub.add_parser("approve", help="record the user's explicit yes for one order")
     common(p)
     p.add_argument("--index", type=int, required=True)
@@ -847,7 +984,7 @@ def _main(argv=None):
         ap.print_help()
         return 1
     try:
-        return {"show": cmd_show, "approve": cmd_approve, "decline": cmd_decline, "result": cmd_result,
+        return {"show": cmd_show, "sheet": cmd_sheet, "approve": cmd_approve, "decline": cmd_decline, "result": cmd_result,
                 "fill": cmd_fill, "flatten": cmd_flatten, "log": cmd_log}[a.cmd](a)
     except TicketError as e:
         print("ticket.py: %s" % e, file=sys.stderr)

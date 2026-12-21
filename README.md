@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-352%20offline-2fbf71?style=for-the-badge" alt="352 offline tests">
+  <img src="https://img.shields.io/badge/tests-354%20offline-2fbf71?style=for-the-badge" alt="354 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -25,12 +25,13 @@
 
 The India edition of [Jake Schincariol's Day Trader skill](https://github.com/Jakeschincariol/day-trader-skill):
 the same 11 Claude skills, made to work on the **NSE**. Indian symbols (`RELIANCE.NS`), Indian
-time (9:15 to 3:30 IST), the NSE holiday list, the **Nifty 50** as the scan list, rupee sizing and
-**Zerodha Kite** tickets. Free, MIT, no signup, no API key: plain Python on free public data.
+time (9:15 to 3:30 IST), the NSE holiday list, the **Nifty 50** as the scan list, rupee sizing and a
+**daily trade sheet you place by hand in Groww**: no automated orders. Free, MIT, no signup, no API key: plain Python on free public data.
 
 > [!IMPORTANT]
-> Nothing in this pack can place an order on its own. Every trade needs your typed **yes**, and
-> paper mode (nothing sent) is the default.
+> Nothing in this pack places an order. With `"broker": "groww"` (the India default) it never talks
+> to any broker: it plans the trade, sizes it to your capital and limits, and you place it yourself
+> in the Groww app.
 
 ## Quick start (India)
 
@@ -60,6 +61,42 @@ Then in Claude: `/trader-entry RELIANCE.NS`, `/trader-exit`, `/trader-timemachin
 `/trader-budget`, `/trader-risk`, `/trader-broker`. Always write the `.NS`: a bare `RELIANCE` is a
 US ticker that does not exist.
 
+## Your day, by hand
+
+You set your capital once, in `trader/config.json`. Each day, Claude does the homework and hands
+you one sheet; you place the trades yourself in the Groww app.
+
+| when (IST) | your input | what you get |
+| --- | --- | --- |
+| once | budget, max loss a trade, max loss a day (`config.json`) | every trade sized to them |
+| before 9:15 | "scan the Nifty 50" | stocks with a setup, and their news |
+| 9:30 to 14:45 | "check RELIANCE.NS" | the entry trigger, the stop-loss and the target |
+| when it triggers | "size it and check it" | shares, capital used, rupees at risk, PASS or BLOCK |
+| then | "show today's sheet" | `ticket.py sheet`: the trade sheet below |
+| after a fill | "bought 8 at 1259.40" | logged; today's risk and trades left update |
+| 15:15 | | the alert to close everything (intraday) |
+
+```text
+DAILY TRADE SHEET for 2026-12-18. Place each trade yourself in the Groww app: nothing is sent.
+
+Capital
+  budget ₹15,000 | max loss a trade ₹500 | max loss today ₹1,000 | at most 3 trades
+  taken today: 0 trades | ₹0 at risk | ₹1,000 of today's loss limit left
+  entries 09:30 to 14:45, flat by 15:15 (IST in India mode)
+
+1. BUY 8 RELIANCE.NS  [risk check: PASS]
+   entry      market (about 1259.40)
+   stop-loss  1252.00
+   target     1266.80
+   capital    ₹10,075.20 (67% of the budget)
+   at risk    ₹59.20 if the stop fills at 1252.00 (limit ₹500)
+   reward     ₹59.20 at the target, 1.0 : 1
+```
+
+(An example from the test chart, not a recommendation.) In Groww, place it as an intraday order,
+then set the stop-loss and the target; if the app offers stop-loss and target on the intraday
+order, use them. A trade the risk check blocks says **SKIP IT** and why.
+
 ## A trading day on Indian time
 
 <p align="center"><img src=".github/assets/day.svg" alt="The NSE day in IST: pre-open, the 9:15 to 9:30 opening range, entries from 9:30 to 14:45, flat by 15:15, brokers' MIS square-off around 3:20, close at 3:30" width="100%"></p>
@@ -74,7 +111,7 @@ US ticker that does not exist.
 
 ## One trade, eight skills
 
-<p align="center"><img src=".github/assets/flow.svg" alt="The flow: scanner, news, entry, exit, time machine, budget, risk, broker. Nothing reaches a broker without your yes." width="100%"></p>
+<p align="center"><img src=".github/assets/flow.svg" alt="The flow: scanner, news, entry, exit, time machine, budget, risk, trade sheet. Nothing is sent to a broker: you place the trade yourself." width="100%"></p>
 
 | | command | job | in India mode |
 | --- | --- | --- | --- |
@@ -85,7 +122,7 @@ US ticker that does not exist.
 | 5 | `/trader-timemachine` | Time Machine | 10,000 replays from the stock's own NSE bars, ending at 15:15 |
 | 6 | `/trader-budget` | Budget Manager | sizes in rupees, whole shares, your max loss per trade |
 | 7 | `/trader-risk` | Risk Manager | accepts `.NS` / `.BO` tickers, IST entry window, rupee limits |
-| 8 | `/trader-broker` | Order Executor | Zerodha Kite tickets; with paper on, you place it yourself |
+| 8 | `/trader-broker` | Trade Sheet | the day's sheet for Groww: you place each trade by hand, nothing is sent |
 | | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
 | | `/trader-analyst` | Earnings Analyst | quarterly results in Rs crore, India's April to March year, NSE / BSE links |
 | | `/trader-pelosi` | Big Money Tracker | NSE bulk and block deals: who bought or sold big today |
@@ -102,7 +139,7 @@ tells you which trades are not worth your money. The numbers in the picture are 
 
 ## Your starter config
 
-`trader-budget/config.india.example.json` starts small and on paper:
+`trader-budget/config.india.example.json` starts small, by hand:
 
 ```json
 {
@@ -112,7 +149,7 @@ tells you which trades are not worth your money. The numbers in the picture are 
   "max_daily_loss_inr": 1000,
   "max_position_pct": 75,
   "flat_by": "15:15",
-  "broker": "kite",
+  "broker": "groww",
   "paper": true
 }
 ```
@@ -136,7 +173,7 @@ day.
 | flat by | 3:55 PM | 3:15 PM, before the brokers' MIS auto square-off |
 | scan list | every US stock (Nasdaq Trader) | the Nifty 50, Bank Nifty, or your own file |
 | money | dollars | rupees in Indian grouping (Rs 1,00,000) |
-| broker | Alpaca (paper by default) | Zerodha Kite MCP; with `"paper": true` nothing is sent |
+| broker | Alpaca (paper by default) | Groww, by hand: a daily trade sheet, nothing is sent (`"kite"` for Zerodha's MCP) |
 | news | Yahoo + SEC 8-Ks | Yahoo (India region), Google News India, Economic Times; SEC skipped |
 | earnings | SEC XBRL filings, US$ millions | Yahoo's quarterly series in Rs crore, April to March year, NSE / BSE links |
 | big money | US Congress trades (STOCK Act) | NSE bulk and block deals, every trading day |
@@ -146,9 +183,9 @@ US stays the default, and every US test still passes.
 </details>
 
 <details>
-<summary><b>Zerodha Kite: how orders work</b></summary>
+<summary><b>Optional: Zerodha Kite connector (not needed for Groww)</b></summary>
 
-Add Zerodha's official Kite MCP server (`https://mcp.kite.trade/mcp`) as a connector in Claude and
+Only if you use Zerodha and want Claude to place orders: set `"broker": "kite"`. Add Zerodha's official Kite MCP server (`https://mcp.kite.trade/mcp`) as a connector in Claude and
 set its order tool to "Needs approval".
 
 - **Kite has no paper account.** With `"paper": true` (the default) nothing is ever sent: the
@@ -412,5 +449,5 @@ tests/              unittest suite + offline fixtures (test_india.py: the NSE ed
 ```
 
 MIT. Made by [Jake Schincariol](https://opusjake.ai). India edition (NSE hours, holidays, symbols,
-rupees, Zerodha Kite tickets) by [mukundpai](https://github.com/mukundpai), adapted from his
+rupees, the Groww trade sheet) by [mukundpai](https://github.com/mukundpai), adapted from his
 MIT-licensed original.

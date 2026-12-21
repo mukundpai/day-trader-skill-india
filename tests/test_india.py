@@ -237,11 +237,28 @@ class Pipeline(unittest.TestCase):
         self.assertIn("PASS  #1 buy RELIANCE.NS 59 shares", out)
 
         code, out, _ = run(ticket, ["show", "--now", "2026-12-18 09:42"])
+        self.assertIn("BY HAND (nothing is sent), Groww", out)          # India's default: by hand
+        self.assertIn("in the Groww app, BUY 59 RELIANCE, intraday, market", out)
+        self.assertIn("set the exit: stop-loss 1252.00 and target 1266.80", out)
+        self.assertNotIn('"mode": "place"', out)
+        code, out, _ = run(ticket, ["show", "--index", "1", "--json", "--now", "2026-12-18 09:42"])
+        t = json.loads(out)
+        self.assertEqual((t["tool"], t["tool_input"], t["send"]), (None, None, False))
+
+        code, out, _ = run(ticket, ["sheet", "--now", "2026-12-18 09:42"])
+        self.assertIn("DAILY TRADE SHEET for 2026-12-18. Place each trade yourself in the Groww app", out)
+        self.assertIn("1. BUY 59 RELIANCE.NS  [risk check: PASS]", out)
+        self.assertIn("stop-loss  1252.00", out)
+        self.assertIn("target     1266.80", out)
+        self.assertIn("at risk    \u20b9436.60 if the stop fills at 1252.00", out)
+        self.assertIn("reward     \u20b9436.60 at the target, 1.0 : 1", out)
+
+        self.config({"market": "IN", "budget": 100000, "broker": "kite"})
+        code, out, _ = run(ticket, ["show", "--now", "2026-12-18 09:42"])
         self.assertIn("PAPER (Kite has no paper account: nothing is sent), Zerodha Kite", out)
         self.assertIn("BUY 59 RELIANCE on NSE, market, intraday (MIS)", out)
-        self.assertNotIn('"mode": "place"', out)
 
-        self.config({"market": "IN", "budget": 100000, "paper": False})
+        self.config({"market": "IN", "budget": 100000, "paper": False, "broker": "kite"})
         code, out, _ = run(ticket, ["show", "--index", "1", "--json", "--now", "2026-12-18 09:42"])
         t = json.loads(out)
         t = t[0] if isinstance(t, list) else t.get("tickets", [t])[0] if "tickets" in t else t
