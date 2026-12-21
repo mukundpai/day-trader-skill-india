@@ -158,7 +158,9 @@ margin or short positions.
 
 Start from `config.india.example.json`: `"market": "IN"`, a Rs 15,000 budget, Rs 500 max loss
 a trade, Rs 1,000 a day (two losing trades end the day), Rs 12,000 an order, whole shares only (India has no fractional shares), flat by 15:15 and
-`"broker": "kite"`. The `*_usd` keys keep their names but hold rupees in India mode. Amounts
+`"broker": "kite"`. The money limits are named in rupees: `max_loss_per_trade_inr`,
+`max_daily_loss_inr`, `max_order_inr`, `min_order_inr` (each fills the US `_usd` limit; the old
+`_usd` names still work). Amounts
 print as rupees in Indian digit grouping (Rs 1,00,000).
 
 ## Safety

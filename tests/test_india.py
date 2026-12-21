@@ -441,5 +441,23 @@ class IndianNews(unittest.TestCase):
         self.assertFalse(rx["TCS.NS"].search("TCSL results"))
 
 
+class RupeeKeys(unittest.TestCase):
+    def test_inr_keys_set_the_limits(self):
+        cfg = size.rupee_keys({"max_loss_per_trade_inr": 500, "max_daily_loss_inr": 1000,
+                               "max_loss_per_trade_usd": 9999})
+        self.assertEqual(cfg["max_loss_per_trade_usd"], 500)   # the rupee name wins
+        self.assertEqual(cfg["max_daily_loss_usd"], 1000)
+        self.assertEqual(check.rupee_keys({"max_order_inr": 12000})["max_order_usd"], 12000)
+
+    def test_the_india_example_names_rupees(self):
+        with open(os.path.join(ROOT, "trader-budget", "config.india.example.json")) as fh:
+            cfg = json.load(fh)
+        self.assertFalse([k for k in cfg if k.endswith("_usd")])
+        self.assertEqual(cfg["max_loss_per_trade_inr"], 500)
+        self.assertEqual(size.load_config(os.path.join(ROOT, "trader-budget",
+                                                       "config.india.example.json"))
+                         ["max_loss_per_trade_usd"], 500)
+
+
 if __name__ == "__main__":
     unittest.main()

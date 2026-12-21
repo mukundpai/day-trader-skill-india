@@ -327,6 +327,16 @@ def read_json(path, what, required=True):
         raise RiskError("%s is not valid JSON: %s" % (path, e))
 
 
+def rupee_keys(cfg):
+    """India configs may name the money limits in rupees: max_loss_per_trade_inr and so on.
+    Each *_inr key fills the *_usd key the checks read (the _inr value wins)."""
+    out = dict(cfg or {})
+    for k, v in (cfg or {}).items():
+        if isinstance(k, str) and k.endswith("_inr"):
+            out[k[:-4] + "_usd"] = v
+    return out
+
+
 def fingerprint(order):
     """Same function in trader-broker/ticket.py: the exact order that was checked."""
     core = {k: order[k] for k in ALPACA_FIELDS if k in order and order[k] is not None}
@@ -435,7 +445,7 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
     now          naive UTC (default: the real clock); its New York date is "today"
     price_times  {SYM: naive UTC time of that price}; None = every price counts as fresh"""
     c = dict(DEFAULTS)
-    c.update(cfg or {})
+    c.update(rupee_keys(cfg))
     prices = {str(k).upper(): float(v) for k, v in (prices or {}).items() if _f(v)}
     now_utc = now or parse_now(None)
     now_et = to_eastern(now_utc)

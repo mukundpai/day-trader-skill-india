@@ -204,10 +204,20 @@ def read_json(path, what):
         raise SizeError("%s is not valid JSON: %s" % (path, e))
 
 
+def rupee_keys(cfg):
+    """India configs may name the money limits in rupees: max_loss_per_trade_inr and so on.
+    Each *_inr key fills the *_usd key the checks read (the _inr value wins)."""
+    out = dict(cfg or {})
+    for k, v in (cfg or {}).items():
+        if isinstance(k, str) and k.endswith("_inr"):
+            out[k[:-4] + "_usd"] = v
+    return out
+
+
 def load_config(path):
     cfg = dict(DEFAULTS)
     if path and os.path.exists(path):
-        cfg.update(read_json(path, "config"))
+        cfg.update(rupee_keys(read_json(path, "config")))
     return cfg
 
 

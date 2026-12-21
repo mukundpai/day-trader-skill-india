@@ -108,8 +108,8 @@ tells you which trades are not worth your money. The numbers in the picture are 
 {
   "market": "IN",
   "budget": 15000,
-  "max_loss_per_trade_usd": 500,
-  "max_daily_loss_usd": 1000,
+  "max_loss_per_trade_inr": 500,
+  "max_daily_loss_inr": 1000,
   "max_position_pct": 75,
   "flat_by": "15:15",
   "broker": "kite",
@@ -117,7 +117,8 @@ tells you which trades are not worth your money. The numbers in the picture are 
 }
 ```
 
-The `*_usd` keys keep their names but hold rupees in India mode. With this config a breakout on a
+The money limits are in rupees: `max_loss_per_trade_inr`, `max_daily_loss_inr`, `max_order_inr` and
+`min_order_inr` (the US names ending in `_usd` still work too). With this config a breakout on a
 Rs 1,259 stock with a Rs 7.40 stop gets **8 shares** (the 75 % position cap binds first), so the
 loss at the stop is about Rs 59, well under the Rs 500 limit. Two losing trades (Rs 1,000) end the
 day.
