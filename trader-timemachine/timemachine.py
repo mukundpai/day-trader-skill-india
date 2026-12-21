@@ -104,6 +104,37 @@ NYSE_EARLY_CLOSE = {  # 1:00 p.m. ET, from https://www.nyse.com/markets/hours-ca
 EARLY_MIN = 13 * 60
 
 
+# ---------------------------------------------------------------- market: US (default) or India
+# Written for the NYSE. With TRADER_MARKET=IN in the environment, or "market": "IN"
+# in trader/config.json, it runs on the NSE instead: India time (IST, UTC+5:30, no
+# daylight saving), 9:15 AM to 3:30 PM, the NSE holiday list, no early closes,
+# Yahoo's NSE / BSE symbols kept as they are (RELIANCE.NS, BAJAJ-AUTO.NS, M&M.NS,
+# 500325.BO) and rupees. The NYSE_* names below then hold the NSE calendar, so the
+# rest of the code is the same for both markets.
+
+INDIA_SUFFIXES = (".NS", ".BO")
+
+
+def _market():
+    m = os.environ.get("TRADER_MARKET")
+    if not m:
+        try:
+            with open(os.path.join("trader", "config.json"), encoding="utf-8") as fh:
+                m = json.load(fh).get("market")
+        except (OSError, ValueError, AttributeError):
+            m = None
+    return "IN" if str(m or "").strip().upper() in ("IN", "INDIA", "NSE", "BSE") else "US"
+
+
+MARKET = _market()
+INDIA = MARKET == "IN"
+if INDIA:
+    NYSE_EARLY_CLOSE = {}  # the NSE has no early closes
+    SESSION_BARS = 75    # 9:15 to 15:30 in 5-minute bars
+    OPEN_MIN = 9 * 60 + 15
+    CLOSE_MIN = 15 * 60 + 30
+
+
 class TMError(Exception):
     pass
 
@@ -120,6 +151,8 @@ def eastern_offset(utc):
     """Hours from UTC for New York: -4 in daylight time, -5 otherwise.
     DST runs from 2:00 a.m. on the second Sunday of March to 2:00 a.m. on the
     first Sunday of November (US rule since 2007)."""
+    if INDIA:
+        return 5.5  # IST is UTC+5:30 all year
     y = utc.year
     start = datetime.datetime.combine(_nth_sunday(y, 3, 2), datetime.time(7, 0))   # 2:00 EST
     end = datetime.datetime.combine(_nth_sunday(y, 11, 1), datetime.time(6, 0))    # 2:00 EDT
@@ -132,11 +165,11 @@ def to_eastern(utc):
 
 
 def eastern_to_utc(local):
-    for off in (-4, -5):
+    for off in ((5.5,) if INDIA else (-4, -5)):
         utc = local - datetime.timedelta(hours=off)
         if eastern_offset(utc) == off:
             return utc
-    return local + datetime.timedelta(hours=5)
+    return local - datetime.timedelta(hours=5.5 if INDIA else -5)
 
 
 def parse_now(text):
@@ -187,7 +220,7 @@ def clock24(minutes):
 
 def chart_url(sym, host="query2"):
     return "https://%s.finance.yahoo.com/v8/finance/chart/%s?range=60d&interval=5m" % (
-        host, urllib.parse.quote(sym.upper().replace(".", "-")))
+        host, urllib.parse.quote(sym.upper() if sym.upper().endswith(INDIA_SUFFIXES) else sym.upper().replace(".", "-")))
 
 
 def _sleep(seconds):
@@ -531,7 +564,7 @@ def load_plan(a, now_utc):
 def normalize_plan(raw, src="flags"):
     """A plan dict (trader/plan.json shape) -> the checked plan the time machine runs."""
     sym = str(raw.get("symbol") or "").strip().upper()
-    if not re.match(r"^[A-Z][A-Z0-9.\-]{0,9}$", sym):
+    if not re.match(r"^[A-Z0-9][A-Z0-9&.\-]{0,24}$", sym):
         raise TMError("the plan needs a ticker symbol, got %r" % raw.get("symbol"))
     side = str(raw.get("side") or "buy").lower()
     if side not in ("buy", "sell"):
@@ -569,7 +602,8 @@ def normalize_plan(raw, src="flags"):
     if k is None:
         raise TMError("the plan needs entry_time (the entry bar's close, e.g. 10:15 AM) or entry_bar")
     if not 0 <= k <= SESSION_BARS - 2:
-        raise TMError("the entry must close between 9:35 AM and 3:55 PM to leave bars to replay "
+        raise TMError("the entry must close between %s and %s to leave bars to replay "
+                      % (clock12(OPEN_MIN + 5), clock12(CLOSE_MIN - 5)) +
                       "(got %s)" % clock12(OPEN_MIN + 5 * (k + 1)))
     orng = raw.get("opening_range") or {}
     or_min = orng.get("minutes", 15) if isinstance(orng, dict) else 15
@@ -624,7 +658,7 @@ def resolve_rule(plan, entry_day):
 # ---------------------------------------------------------------- the run
 
 def _until12(mc):
-    t = mc.get("until") or "16:00"
+    t = mc.get("until") or clock24(CLOSE_MIN)
     return clock12(int(t[:2]) * 60 + int(t[3:]))
 
 
@@ -686,7 +720,7 @@ def time_machine(text, plan, now_utc, replays=10000, seed=19, window=2, until=No
     result = chart_result(text, sym)
     meta, bars, dropped = parse_bars(result, now_utc)
     msym = str(meta.get("symbol") or "").upper()
-    if msym and msym != sym.replace(".", "-"):
+    if msym and msym not in (sym, sym.replace(".", "-")):
         raise TMError("the data is for %s but the plan is for %s" % (msym, sym))
     gran = meta.get("dataGranularity")
     if gran and gran != "5m":
@@ -740,7 +774,7 @@ def time_machine(text, plan, now_utc, replays=10000, seed=19, window=2, until=No
         "created_at": now_utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
         "source": source,
         "data": {"symbol": msym or sym, "interval": "5m", "range": "60d",
-                 "last_bar": "%s %s ET" % (last_bar["date"], last_bar["start"]),
+                 "last_bar": "%s %s %s" % (last_bar["date"], last_bar["start"], "IST" if INDIA else "ET"),
                  "dropped": dropped, "short_sessions_left_out": short},
         "plan": plan_out,
         "mc": mc,
@@ -874,7 +908,8 @@ def compute(a):
         text, source = read_offline(a.offline, plan["symbol"]), "offline"
     else:
         text, source = fetch_chart(plan["symbol"]), "yahoo"
-    return time_machine(text, plan, now, a.replays, a.seed, a.window, a.until, source)
+    until = a.until or (plan.get("flat_by") if INDIA else None)  # India: replays end at the 15:15 flat-by
+    return time_machine(text, plan, now, a.replays, a.seed, a.window, until, source)
 
 
 def cmd_run(a):
@@ -909,7 +944,7 @@ def cmd_chart(a):
     return 0
 
 
-def main(argv=None):
+def _main(argv=None):
     ap = argparse.ArgumentParser(description="Time Machine: replay a planned day trade (trader-timemachine).")
     sub = ap.add_subparsers(dest="cmd")
 
@@ -928,7 +963,8 @@ def main(argv=None):
         p.add_argument("--replays", type=int, default=10000)
         p.add_argument("--seed", type=int, default=19)
         p.add_argument("--window", type=int, default=2, help="draw from the same time of day +- this many bars")
-        p.add_argument("--until", help="end each replay at this time (default 16:00, the close)")
+        p.add_argument("--until", help="end each replay at this time (default %s)"
+                       % ("the plan's flat_by, else 15:30" if INDIA else "16:00, the close"))
         p.add_argument("--offline", metavar="FILE", help="a saved Yahoo chart JSON (.json or .json.gz), no network")
         p.add_argument("--now", help='pretend it is this time ("2026-10-19 10:15" New York, or ISO with Z)')
 
@@ -950,6 +986,64 @@ def main(argv=None):
     except TMError as e:
         print("timemachine.py: %s" % e, file=sys.stderr)
         return 1
+
+
+# ---------------------------------------------------------------- India wording
+# In India mode everything printed goes through localize(): New York / ET -> IST,
+# NYSE -> NSE, $ -> rupees in Indian digit grouping (Rs 1,00,000). US output is untouched.
+
+_WORDING = [
+    (re.compile(r"New York time"), "India time (IST)"),
+    (re.compile(r"\(New York\)"), "(IST)"),
+    (re.compile(r"New York"), "IST"),
+    (re.compile(r"\bNYSE\b"), "NSE"),
+    (re.compile(r"\bET\b"), "IST"),
+]
+_DOLLARS = re.compile(r"\$(\d[\d,]*)(\.\d+)?")
+
+
+def _rupees(m):
+    whole, frac = m.group(1).replace(",", ""), m.group(2) or ""
+    head, tail = whole[:-3], whole[-3:]
+    if head:
+        head = ",".join(re.findall(r"\d{1,2}(?=(?:\d\d)*$)", head)) + ","
+    return "\u20b9" + head + tail + frac
+
+
+def localize(text):
+    if not INDIA:
+        return text
+    for rx, new in _WORDING:
+        text = rx.sub(new, text)
+    return _DOLLARS.sub(_rupees, text)
+
+
+class _Localized(object):
+    """A stdout / stderr wrapper that localizes what is written to it."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        text = localize(text)
+        try:
+            return self._stream.write(text)
+        except UnicodeEncodeError:  # a console that cannot show the rupee sign
+            return self._stream.write(text.replace("\u20b9", "Rs "))
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def main(argv=None):
+    if not INDIA or isinstance(sys.stdout, _Localized):
+        return _main(argv)
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Localized(out), _Localized(err)
+    try:
+        return _main(argv)
+    finally:
+        sys.stdout, sys.stderr = out, err
 
 
 if __name__ == "__main__":

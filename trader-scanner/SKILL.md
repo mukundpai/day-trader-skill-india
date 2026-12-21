@@ -191,6 +191,21 @@ oversold bounce).
 It never places, sizes or checks an order, never says which stock to buy,
 never calls data real time, and never promises that a setup works.
 
+## India (NSE)
+
+With `"market": "IN"` in `trader/config.json` (or `TRADER_MARKET=IN`), the scanner runs on the
+NSE: India time, a 9:15 to 9:30 opening range, the NSE holiday list, and symbols as Yahoo spells
+them (`RELIANCE.NS`, `BAJAJ-AUTO.NS`, `M&M.NS`; BSE: `500325.BO`). Always add `.NS`: a bare
+`RELIANCE` is a US ticker that does not exist.
+
+- `scan.py universe` copies the bundled Nifty 50 list to `trader/universe.txt`;
+  `--index banknifty` copies the 14 Bank Nifty stocks instead. The lists live in `lists/`, one
+  symbol a line: edit them, or pass any file with `--watchlist FILE`.
+- With no `trader/universe.txt` yet, `daily` and `orb` scan the Nifty 50.
+- The daily volume floor is 100,000 shares (several Nifty 50 names trade under a million a
+  day); new entries stop at 14:45.
+- It scans stocks only: it does not trade the Nifty or Bank Nifty index, futures or options.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

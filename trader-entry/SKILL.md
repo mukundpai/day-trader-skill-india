@@ -132,6 +132,12 @@ is `/trader-exit`), never moves the level after the fact, and never counts a
 bar that has not closed. It never runs `/trader-broker` from a background
 watch: nobody is there to say yes.
 
+## India (NSE)
+
+In India mode (`"market": "IN"` or `TRADER_MARKET=IN`) times are IST, the market opens at 9:15,
+the 15-minute range is 9:15 to 9:30, and the defaults are no entries before 09:30 or after
+14:45. Use `.NS` symbols: `entry.py check RELIANCE.NS --setup orb`.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

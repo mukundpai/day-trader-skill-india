@@ -56,6 +56,7 @@ import datetime
 import json
 import math
 import os
+import re
 import sys
 
 # v2 defaults: the contract's config.example.json. Missing keys fall back to these.
@@ -88,6 +89,40 @@ FRESH_MINUTES = 15
 SETUP_WORDS = {"orb": "opening-range breakout", "flag": "flag", "bounce": "oversold bounce"}
 
 
+# ---------------------------------------------------------------- market: US (default) or India
+# Written for the NYSE. With TRADER_MARKET=IN in the environment, or "market": "IN"
+# in trader/config.json, it runs on the NSE instead: India time (IST, UTC+5:30, no
+# daylight saving), 9:15 AM to 3:30 PM, the NSE holiday list, no early closes,
+# Yahoo's NSE / BSE symbols kept as they are (RELIANCE.NS, BAJAJ-AUTO.NS, M&M.NS,
+# 500325.BO) and rupees. The NYSE_* names below then hold the NSE calendar, so the
+# rest of the code is the same for both markets.
+
+INDIA_SUFFIXES = (".NS", ".BO")
+
+
+def _market():
+    m = os.environ.get("TRADER_MARKET")
+    if not m:
+        try:
+            with open(os.path.join("trader", "config.json"), encoding="utf-8") as fh:
+                m = json.load(fh).get("market")
+        except (OSError, ValueError, AttributeError):
+            m = None
+    return "IN" if str(m or "").strip().upper() in ("IN", "INDIA", "NSE", "BSE") else "US"
+
+
+MARKET = _market()
+INDIA = MARKET == "IN"
+ORDER_SHAPE = ("trader-broker turns it into a Zerodha Kite ticket" if INDIA
+               else "place_stock_order arguments")
+if INDIA:
+    # NSE hours, whole shares (no fractional shares in India), and limits sized for a Rs 1,00,000
+    # account (the *_usd keys are in your account's currency): Rs 1,000 max loss a trade (1 %).
+    DEFAULTS = dict(DEFAULTS, max_order_usd=80000, min_order_usd=100, max_loss_per_trade_usd=1000,
+                    max_daily_loss_usd=3000, no_entries_before="09:30", no_entries_after="14:45",
+                    flat_by="15:15", fractional=False, broker="kite")
+
+
 class SizeError(Exception):
     pass
 
@@ -104,6 +139,8 @@ def eastern_offset(utc):
     """Hours from UTC for New York: -4 in daylight time, -5 otherwise.
     DST runs from 2:00 a.m. on the second Sunday of March to 2:00 a.m. on the
     first Sunday of November (US rule since 2007)."""
+    if INDIA:
+        return 5.5  # IST is UTC+5:30 all year
     y = utc.year
     start = datetime.datetime.combine(_nth_sunday(y, 3, 2), datetime.time(7, 0))   # 2:00 EST
     end = datetime.datetime.combine(_nth_sunday(y, 11, 1), datetime.time(6, 0))    # 2:00 EDT
@@ -116,11 +153,11 @@ def to_eastern(utc):
 
 
 def eastern_to_utc(local):
-    for off in (-4, -5):
+    for off in ((5.5,) if INDIA else (-4, -5)):
         utc = local - datetime.timedelta(hours=off)
         if eastern_offset(utc) == off:
             return utc
-    return local + datetime.timedelta(hours=5)
+    return local - datetime.timedelta(hours=5.5 if INDIA else -5)
 
 
 def parse_now(text):
@@ -471,7 +508,7 @@ def plan_report(s, order, notes=()):
                     _price(s["risk_per_share"]), money(s["max_loss"])))
     lines.append("A stop is an order, not a promise: in a fast market it can fill below %s." % _price(s["stop"]))
     lines.append("")
-    lines.append("Proposed bracket order (place_stock_order arguments, nothing has been placed):")
+    lines.append("Proposed bracket order (%s, nothing has been placed):" % ORDER_SHAPE)
     how = "limit %s" % order["limit_price"] if order["type"] == "limit" else "market"
     lines.append("  buy %s %s, %s, day, take-profit %s, stop-loss %s"
                  % (order["qty"], order["symbol"], how, order["take_profit_limit_price"],
@@ -735,7 +772,7 @@ def report(result, orders, source=""):
     for d in r["dropped"]:
         lines.append("Dropped %s: %s" % (d["ticker"], d["reason"]))
     lines.append("")
-    lines.append("Proposed orders (place_stock_order arguments, nothing has been placed):")
+    lines.append("Proposed orders (%s, nothing has been placed):" % ORDER_SHAPE)
     for o in orders:
         amount = ("notional \"%s\"" % o["notional"]) if "notional" in o else ("qty \"%s\"" % o["qty"])
         lines.append("  %s %s %s, %s, %s" % (o["side"], o["symbol"], amount, o["type"], o["time_in_force"]))
@@ -844,7 +881,7 @@ def run_weights(a, cfg):
     return 0
 
 
-def main(argv=None):
+def _main(argv=None):
     ap = argparse.ArgumentParser(description="Size a day trade to your budget and max loss (trader-budget).")
     ap.add_argument("--plan", default="trader/plan.json", help="the trade plan (default trader/plan.json)")
     ap.add_argument("--config", default="trader/config.json", help="rules (default trader/config.json)")
@@ -875,6 +912,64 @@ def main(argv=None):
     except SizeError as e:
         print("size.py: %s" % e, file=sys.stderr)
         return 1
+
+
+# ---------------------------------------------------------------- India wording
+# In India mode everything printed goes through localize(): New York / ET -> IST,
+# NYSE -> NSE, $ -> rupees in Indian digit grouping (Rs 1,00,000). US output is untouched.
+
+_WORDING = [
+    (re.compile(r"New York time"), "India time (IST)"),
+    (re.compile(r"\(New York\)"), "(IST)"),
+    (re.compile(r"New York"), "IST"),
+    (re.compile(r"\bNYSE\b"), "NSE"),
+    (re.compile(r"\bET\b"), "IST"),
+]
+_DOLLARS = re.compile(r"\$(\d[\d,]*)(\.\d+)?")
+
+
+def _rupees(m):
+    whole, frac = m.group(1).replace(",", ""), m.group(2) or ""
+    head, tail = whole[:-3], whole[-3:]
+    if head:
+        head = ",".join(re.findall(r"\d{1,2}(?=(?:\d\d)*$)", head)) + ","
+    return "\u20b9" + head + tail + frac
+
+
+def localize(text):
+    if not INDIA:
+        return text
+    for rx, new in _WORDING:
+        text = rx.sub(new, text)
+    return _DOLLARS.sub(_rupees, text)
+
+
+class _Localized(object):
+    """A stdout / stderr wrapper that localizes what is written to it."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        text = localize(text)
+        try:
+            return self._stream.write(text)
+        except UnicodeEncodeError:  # a console that cannot show the rupee sign
+            return self._stream.write(text.replace("\u20b9", "Rs "))
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def main(argv=None):
+    if not INDIA or isinstance(sys.stdout, _Localized):
+        return _main(argv)
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Localized(out), _Localized(err)
+    try:
+        return _main(argv)
+    finally:
+        sys.stdout, sys.stderr = out, err
 
 
 if __name__ == "__main__":

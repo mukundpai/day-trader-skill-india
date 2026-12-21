@@ -85,6 +85,7 @@ TYPES = {"market", "limit", "stop", "stop_limit", "trailing_stop"}
 TIFS = {"day", "gtc", "opg", "cls", "ioc", "fok"}
 OCC = re.compile(r"^[A-Z]{1,6}\d{6}[CP]\d{8}$")
 TICKER = re.compile(r"^[A-Z]{1,5}([.\-][A-Z]{1,2})?$")
+INDIA_TICKER = re.compile(r"^([A-Z0-9][A-Z0-9&\-]{0,19}\.NS|\d{6}\.BO|[A-Z0-9][A-Z0-9&\-]{0,19}\.BO)$")
 HHMM = re.compile(r"^([01]?\d|2[0-3]):([0-5]\d)$")
 CENT = 0.005
 FRESH_MINUTES = 15
@@ -124,6 +125,62 @@ CLOSE = datetime.time(16, 0)
 EARLY = datetime.time(13, 0)
 
 
+# ---------------------------------------------------------------- market: US (default) or India
+# Written for the NYSE. With TRADER_MARKET=IN in the environment, or "market": "IN"
+# in trader/config.json, it runs on the NSE instead: India time (IST, UTC+5:30, no
+# daylight saving), 9:15 AM to 3:30 PM, the NSE holiday list, no early closes,
+# Yahoo's NSE / BSE symbols kept as they are (RELIANCE.NS, BAJAJ-AUTO.NS, M&M.NS,
+# 500325.BO) and rupees. The NYSE_* names below then hold the NSE calendar, so the
+# rest of the code is the same for both markets.
+
+NSE_HOLIDAYS = {  # NSE Capital Market segment: circular NSE/CMTR/71775 (2025-12-12) + NSE/CMTR/72260
+    "2026-01-15": "Municipal Corporation Elections in Maharashtra",
+    "2026-01-26": "Republic Day",
+    "2026-03-03": "Holi",
+    "2026-03-26": "Shri Ram Navami",
+    "2026-03-31": "Shri Mahavir Jayanti",
+    "2026-04-03": "Good Friday",
+    "2026-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+    "2026-05-01": "Maharashtra Day",
+    "2026-05-28": "Bakri Id",
+    "2026-06-26": "Muharram",
+    "2026-09-14": "Ganesh Chaturthi",
+    "2026-10-02": "Mahatma Gandhi Jayanti",
+    "2026-10-20": "Dussehra",
+    "2026-11-10": "Diwali-Balipratipada",
+    "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
+    "2026-12-25": "Christmas",
+}
+NSE_CALENDAR_YEARS = (2026,)  # NSE publishes each year's list in December; add 2027 when it is out
+INDIA_SUFFIXES = (".NS", ".BO")
+
+
+def _market():
+    m = os.environ.get("TRADER_MARKET")
+    if not m:
+        try:
+            with open(os.path.join("trader", "config.json"), encoding="utf-8") as fh:
+                m = json.load(fh).get("market")
+        except (OSError, ValueError, AttributeError):
+            m = None
+    return "IN" if str(m or "").strip().upper() in ("IN", "INDIA", "NSE", "BSE") else "US"
+
+
+MARKET = _market()
+INDIA = MARKET == "IN"
+if INDIA:
+    # NSE hours, and limits sized for a Rs 1,00,000 account (the *_usd keys are in your account's
+    # currency): Rs 1,000 max loss a trade (1 %), Rs 3,000 a day, Rs 80,000 an order.
+    DEFAULTS = dict(DEFAULTS, max_order_usd=80000, min_order_usd=100, max_loss_per_trade_usd=1000,
+                    max_daily_loss_usd=3000, no_entries_before="09:30", no_entries_after="14:45",
+                    flat_by="15:15")
+    NYSE_HOLIDAYS = NSE_HOLIDAYS
+    NYSE_EARLY_CLOSE = {}  # the NSE has no early closes
+    CALENDAR_YEARS = NSE_CALENDAR_YEARS
+    OPEN = datetime.time(9, 15)
+    CLOSE = datetime.time(15, 30)
+
+
 class RiskError(Exception):
     pass
 
@@ -140,6 +197,8 @@ def eastern_offset(utc):
     """Hours from UTC for New York: -4 in daylight time, -5 otherwise.
     DST runs from 2:00 a.m. on the second Sunday of March to 2:00 a.m. on the
     first Sunday of November (US rule since 2007)."""
+    if INDIA:
+        return 5.5  # IST is UTC+5:30 all year
     y = utc.year
     start = datetime.datetime.combine(_nth_sunday(y, 3, 2), datetime.time(7, 0))   # 2:00 EST
     end = datetime.datetime.combine(_nth_sunday(y, 11, 1), datetime.time(6, 0))    # 2:00 EDT
@@ -152,11 +211,11 @@ def to_eastern(utc):
 
 
 def eastern_to_utc(local):
-    for off in (-4, -5):
+    for off in ((5.5,) if INDIA else (-4, -5)):
         utc = local - datetime.timedelta(hours=off)
         if eastern_offset(utc) == off:
             return utc
-    return local + datetime.timedelta(hours=5)
+    return local - datetime.timedelta(hours=5.5 if INDIA else -5)
 
 
 def parse_now(text):
@@ -479,9 +538,10 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                                "(\"allow_options\": false)" % sym)
             else:
                 warns.append("option order: options can lose 100%% of what you pay")
-        elif sym and ("/" in sym or not TICKER.match(sym)):
-            reasons.append("asset: %s does not look like a US stock or ETF ticker; "
-                           "this pack trades stocks and ETFs only" % sym)
+        elif sym and ("/" in sym or not (INDIA_TICKER if INDIA else TICKER).match(sym)):
+            reasons.append("asset: %s does not look like %s; this pack trades stocks and ETFs only"
+                           % (sym, "an NSE / BSE stock or ETF (RELIANCE.NS, 500325.BO)" if INDIA
+                              else "a US stock or ETF ticker"))
 
         # the reference price: what one share costs to get in
         plan_entry = _f(plan.get("entry"))
@@ -765,7 +825,7 @@ def load_prices(pdoc):
     return out, times
 
 
-def main(argv=None):
+def _main(argv=None):
     ap = argparse.ArgumentParser(description="Check proposed orders against your limits (trader-risk).")
     ap.add_argument("--orders", default="trader/orders.json")
     ap.add_argument("--config", default="trader/config.json")
@@ -813,6 +873,64 @@ def main(argv=None):
         return 1
     print(json.dumps(res, indent=2) if a.json else report(res))
     return 1 if res["block"] else 0
+
+
+# ---------------------------------------------------------------- India wording
+# In India mode everything printed goes through localize(): New York / ET -> IST,
+# NYSE -> NSE, $ -> rupees in Indian digit grouping (Rs 1,00,000). US output is untouched.
+
+_WORDING = [
+    (re.compile(r"New York time"), "India time (IST)"),
+    (re.compile(r"\(New York\)"), "(IST)"),
+    (re.compile(r"New York"), "IST"),
+    (re.compile(r"\bNYSE\b"), "NSE"),
+    (re.compile(r"\bET\b"), "IST"),
+]
+_DOLLARS = re.compile(r"\$(\d[\d,]*)(\.\d+)?")
+
+
+def _rupees(m):
+    whole, frac = m.group(1).replace(",", ""), m.group(2) or ""
+    head, tail = whole[:-3], whole[-3:]
+    if head:
+        head = ",".join(re.findall(r"\d{1,2}(?=(?:\d\d)*$)", head)) + ","
+    return "\u20b9" + head + tail + frac
+
+
+def localize(text):
+    if not INDIA:
+        return text
+    for rx, new in _WORDING:
+        text = rx.sub(new, text)
+    return _DOLLARS.sub(_rupees, text)
+
+
+class _Localized(object):
+    """A stdout / stderr wrapper that localizes what is written to it."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        text = localize(text)
+        try:
+            return self._stream.write(text)
+        except UnicodeEncodeError:  # a console that cannot show the rupee sign
+            return self._stream.write(text.replace("\u20b9", "Rs "))
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def main(argv=None):
+    if not INDIA or isinstance(sys.stdout, _Localized):
+        return _main(argv)
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Localized(out), _Localized(err)
+    try:
+        return _main(argv)
+    finally:
+        sys.stdout, sys.stderr = out, err
 
 
 if __name__ == "__main__":

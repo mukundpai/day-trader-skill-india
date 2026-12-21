@@ -91,7 +91,10 @@ BAR_MIN = 5
 MAX_CONFIRM = 200   # stage-2 v8 charts per orb scan, most traded first
 MIN_DAILY_BARS = 30
 DEFAULT_UNIVERSE = "trader/universe.txt"
+LISTS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "lists")  # India: nifty50.txt, banknifty.txt
 NOTE = "A scan is a list of charts that match a rule, not a list of stocks to buy."
+NO_ENTRIES_AFTER = "15:30"
+DAILY_MIN_VOLUME = 1000000
 
 NYSE_HOLIDAYS = {
     "2026-01-01": "New Year's Day",
@@ -135,6 +138,59 @@ SETUPS = [
 LABEL = dict(SETUPS)
 
 
+# ---------------------------------------------------------------- market: US (default) or India
+# Written for the NYSE. With TRADER_MARKET=IN in the environment, or "market": "IN"
+# in trader/config.json, it runs on the NSE instead: India time (IST, UTC+5:30, no
+# daylight saving), 9:15 AM to 3:30 PM, the NSE holiday list, no early closes,
+# Yahoo's NSE / BSE symbols kept as they are (RELIANCE.NS, BAJAJ-AUTO.NS, M&M.NS,
+# 500325.BO) and rupees. The NYSE_* names below then hold the NSE calendar, so the
+# rest of the code is the same for both markets.
+
+NSE_HOLIDAYS = {  # NSE Capital Market segment: circular NSE/CMTR/71775 (2025-12-12) + NSE/CMTR/72260
+    "2026-01-15": "Municipal Corporation Elections in Maharashtra",
+    "2026-01-26": "Republic Day",
+    "2026-03-03": "Holi",
+    "2026-03-26": "Shri Ram Navami",
+    "2026-03-31": "Shri Mahavir Jayanti",
+    "2026-04-03": "Good Friday",
+    "2026-04-14": "Dr. Baba Saheb Ambedkar Jayanti",
+    "2026-05-01": "Maharashtra Day",
+    "2026-05-28": "Bakri Id",
+    "2026-06-26": "Muharram",
+    "2026-09-14": "Ganesh Chaturthi",
+    "2026-10-02": "Mahatma Gandhi Jayanti",
+    "2026-10-20": "Dussehra",
+    "2026-11-10": "Diwali-Balipratipada",
+    "2026-11-24": "Prakash Gurpurb Sri Guru Nanak Dev",
+    "2026-12-25": "Christmas",
+}
+NSE_CALENDAR_YEARS = (2026,)  # NSE publishes each year's list in December; add 2027 when it is out
+INDIA_SUFFIXES = (".NS", ".BO")
+
+
+def _market():
+    m = os.environ.get("TRADER_MARKET")
+    if not m:
+        try:
+            with open(os.path.join("trader", "config.json"), encoding="utf-8") as fh:
+                m = json.load(fh).get("market")
+        except (OSError, ValueError, AttributeError):
+            m = None
+    return "IN" if str(m or "").strip().upper() in ("IN", "INDIA", "NSE", "BSE") else "US"
+
+
+MARKET = _market()
+INDIA = MARKET == "IN"
+if INDIA:
+    NO_ENTRIES_AFTER = "14:45"     # 30 minutes before the 15:15 flat-by time
+    DAILY_MIN_VOLUME = 100000      # several Nifty 50 names trade under a million shares a day
+    NYSE_HOLIDAYS = NSE_HOLIDAYS
+    NYSE_EARLY_CLOSE = {}  # the NSE has no early closes
+    CALENDAR_YEARS = NSE_CALENDAR_YEARS
+    OPEN = datetime.time(9, 15)
+    CLOSE = datetime.time(15, 30)
+
+
 class ScanError(Exception):
     pass
 
@@ -151,6 +207,8 @@ def eastern_offset(utc):
     """Hours from UTC for New York: -4 in daylight time, -5 otherwise.
     DST runs from 2:00 a.m. on the second Sunday of March to 2:00 a.m. on the
     first Sunday of November (US rule since 2007)."""
+    if INDIA:
+        return 5.5  # IST is UTC+5:30 all year
     y = utc.year
     start = datetime.datetime.combine(_nth_sunday(y, 3, 2), datetime.time(7, 0))   # 2:00 EST
     end = datetime.datetime.combine(_nth_sunday(y, 11, 1), datetime.time(6, 0))    # 2:00 EDT
@@ -163,11 +221,11 @@ def to_eastern(utc):
 
 
 def eastern_to_utc(local):
-    for off in (-4, -5):
+    for off in ((5.5,) if INDIA else (-4, -5)):
         utc = local - datetime.timedelta(hours=off)
         if eastern_offset(utc) == off:
             return utc
-    return local + datetime.timedelta(hours=5)
+    return local - datetime.timedelta(hours=5.5 if INDIA else -5)
 
 
 def ts_to_eastern(ts):
@@ -268,7 +326,15 @@ def yahoo_get(path):
 
 
 def to_yahoo(sym):
-    return sym.upper().replace(".", "-")
+    """BRK.B -> BRK-B for Yahoo. NSE / BSE symbols (RELIANCE.NS, BAJAJ-AUTO.NS) go as they are."""
+    s = sym.upper()
+    return s if s.endswith(INDIA_SUFFIXES) else s.replace(".", "-")
+
+
+def from_yahoo(ysym):
+    """Yahoo's symbol -> ours: BRK-B -> BRK.B, but BAJAJ-AUTO.NS stays BAJAJ-AUTO.NS."""
+    s = ysym.upper()
+    return s if s.endswith(INDIA_SUFFIXES) else s.replace("-", ".")
 
 
 def spark_path(symbols, rng, interval):
@@ -309,7 +375,7 @@ def parse_spark(text_or_doc, wanted=None):
         if not resp:
             continue
         ysym = item.get("symbol") or (resp[0].get("meta") or {}).get("symbol") or ""
-        sym = (wanted or {}).get(ysym.upper(), ysym.upper().replace("-", "."))
+        sym = (wanted or {}).get(ysym.upper(), from_yahoo(ysym))
         out[sym] = series_from_result(resp[0])
     if err and not out:
         raise ScanError("Yahoo spark: %s" % (err.get("description") or err.get("code") or err))
@@ -356,7 +422,7 @@ def _absorb(doc, name_hint, data, errors):
                 sym = (doc["chart"].get("result") or [{}])[0]["meta"]["symbol"]
             except (AttributeError, KeyError, TypeError, IndexError):
                 raise ScanError("an offline v8 chart without a symbol: name the file <TICKER>.json")
-        sym = sym.upper().replace("-", ".")
+        sym = from_yahoo(sym)
         try:
             data[sym] = parse_chart(doc, sym)
         except ScanError as e:
@@ -671,9 +737,10 @@ def orb_window(now_utc, at, or_minutes, until, explicit_day=None):
             raise ScanError("The market closed at %s ET on %s. Replay the session with --at 10:15."
                             % (clock_label(close_dt), day_label(day)))
     if cutoff < first_close:
-        raise ScanError("It is %s ET: the %d-minute opening range runs 9:30 to %s and the first bar after it "
+        raise ScanError("It is %s ET: the %d-minute opening range runs %s to %s and the first bar after it "
                         "closes at %s. Run orb again after %s."
-                        % (clock_label(cutoff), or_minutes, clock_label(range_end), clock_label(first_close),
+                        % (clock_label(cutoff), or_minutes, clock_label(OPEN).replace(" AM", ""),
+                           clock_label(range_end), clock_label(first_close),
                            clock_label(first_close)))
     if until is not None and cutoff.time() > until:
         raise ScanError("It is %s ET, after %s, your last time for new entries (no_entries_after): an "
@@ -777,9 +844,12 @@ def read_symbols(a, offline_syms=None):
         syms = sorted(offline_syms)  # offline: every chart in the file, unless a list was given
     else:
         path = a.universe or DEFAULT_UNIVERSE
-        if not os.path.exists(path):
+        if INDIA and not a.universe and not os.path.exists(path):
+            syms = bundled_list("nifty50")[1]  # India: the Nifty 50 until you pick another list
+        elif not os.path.exists(path):
             raise ScanError("no %s yet: run `scan.py universe` first, or pass --symbols" % path)
-        syms = symbols_from_file(path)
+        else:
+            syms = symbols_from_file(path)
     out = []
     for s in syms:
         if s not in out:
@@ -837,7 +907,40 @@ def money(x):
 
 # ---------------------------------------------------------------- commands
 
+def bundled_list(name):
+    """lists/<name>.txt next to this script -> (path, symbols)."""
+    key = re.sub(r"[^a-z0-9]", "", (name or "nifty50").lower())
+    path = os.path.join(LISTS, key + ".txt")
+    if not os.path.exists(path):
+        have = sorted(f[:-4] for f in os.listdir(LISTS) if f.endswith(".txt")) if os.path.isdir(LISTS) else []
+        raise ScanError("no list called %s (have: %s), or pass --symbols / --watchlist FILE"
+                        % (name, ", ".join(have) or "none"))
+    return path, symbols_from_file(path)
+
+
+def cmd_universe_india(a):
+    """India: copy a bundled index list (Nifty 50 by default) to trader/universe.txt."""
+    path, syms = bundled_list(a.index)
+    if not a.no_write:
+        d = os.path.dirname(a.out)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(a.out, "w", encoding="utf-8") as fh:
+            for sym in syms:
+                fh.write(sym + "\n")
+    if a.json:
+        print(json.dumps({"count": len(syms), "list": os.path.basename(path),
+                          "out": None if a.no_write else a.out}, indent=2))
+    else:
+        print("India mode: %d NSE symbols from %s (%s)." % (len(syms), os.path.basename(path), path))
+        if not a.no_write:
+            print("Wrote %s (one symbol a line). Swap in any list you like: one SYMBOL.NS a line." % a.out)
+    return 0 if syms else 1
+
+
 def cmd_universe(a):
+    if INDIA:
+        return cmd_universe_india(a)
     t0 = time.time()
     texts = {}
     for k, fname in enumerate(NASDAQ_FILES):
@@ -944,7 +1047,7 @@ def cmd_orb(a):
     now = parse_now(a.now)
     at = parse_hhmm(a.at) if a.at else None
     cfg = read_config(a.config)
-    until = parse_hhmm(a.until or cfg.get("no_entries_after") or "15:30", "--until")
+    until = parse_hhmm(a.until or cfg.get("no_entries_after") or NO_ENTRIES_AFTER, "--until")
     data = failed = None
     explicit_day = None
     offline_syms = None
@@ -982,7 +1085,7 @@ def cmd_orb(a):
     failed = dict(failed or {})
     failed.update(failed2)
     nfailed = len([s for s in symbols if s in failed])
-    as_of = "%s %s ET" % (day.isoformat(), cutoff.strftime("%H:%M"))
+    as_of = "%s %s %s" % (day.isoformat(), cutoff.strftime("%H:%M"), "IST" if INDIA else "ET")
     doc = {"created_by": "trader-scanner", "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "orb",
            "as_of": as_of, "universe": len(symbols), "scanned": counts["scanned"], "failed": nfailed,
            "unconfirmed": counts["unconfirmed"], "source": "yahoo", "or_minutes": a.or_minutes,
@@ -995,8 +1098,9 @@ def cmd_orb(a):
     if a.json:
         print(json.dumps(dict(doc, counts=counts, seconds=round(time.time() - t0, 1)), indent=2))
         return 0 if hits else 1
-    print("Opening-range breakout scan, %s %s ET: %d-minute range (9:30 to %s), 5-minute bars, Yahoo."
-          % (day_label(day), clock_label(cutoff), a.or_minutes, clock_label(slot(day, a.or_minutes // BAR_MIN))))
+    print("Opening-range breakout scan, %s %s ET: %d-minute range (%s to %s), 5-minute bars, Yahoo."
+          % (day_label(day), clock_label(cutoff), a.or_minutes, clock_label(OPEN).replace(" AM", ""),
+             clock_label(slot(day, a.or_minutes // BAR_MIN))))
     print("Fetched %s of %s charts%s; %s usable%s; %s candidates, %s confirmed with real highs and lows."
           % ("{:,}".format(counts["fetched"]), "{:,}".format(len(symbols)),
              (" (%s failed or had no data)" % "{:,}".format(nfailed)) if nfailed else "",
@@ -1027,12 +1131,14 @@ def _p(x):
     return "{:,.2f}".format(x)
 
 
-def main(argv=None):
+def _main(argv=None):
     ap = argparse.ArgumentParser(description="Chart Scanner (trader-scanner): daily setups and opening-range breakouts.")
     sub = ap.add_subparsers(dest="cmd")
 
-    p = sub.add_parser("universe", help="download Nasdaq Trader's lists -> trader/universe.txt")
+    p = sub.add_parser("universe", help="download Nasdaq Trader's lists -> trader/universe.txt "
+                                        "(India: copy a bundled index list)")
     p.add_argument("--out", default=DEFAULT_UNIVERSE)
+    p.add_argument("--index", default="nifty50", help="India only: nifty50 (default) or banknifty, from lists/")
     p.add_argument("--offline", metavar="DIR", help="a folder with nasdaqlisted.txt and otherlisted.txt")
     p.add_argument("--no-write", action="store_true")
     p.add_argument("--pause", type=float, default=PAUSE)
@@ -1056,14 +1162,15 @@ def main(argv=None):
         p.add_argument("--json", action="store_true")
 
     p = sub.add_parser("daily", help="pre-market setups from daily closes")
-    common(p, 5.0, 1000000)
+    common(p, 5.0, DAILY_MIN_VOLUME)
     p = sub.add_parser("orb", help="opening-range breakouts so far today")
     common(p, 5.0, 0)
     p.add_argument("--or-minutes", type=int, default=15)
     p.add_argument("--max-confirm", type=int, default=MAX_CONFIRM,
                    help="v8 charts to fetch in stage 2, most traded first (%d; 0 = all)" % MAX_CONFIRM)
     p.add_argument("--at", help="cut the clock at this New York time, HH:MM")
-    p.add_argument("--until", help="no new entries after HH:MM (default: config no_entries_after, 15:30)")
+    p.add_argument("--until", help="no new entries after HH:MM (default: config no_entries_after, %s)"
+                   % NO_ENTRIES_AFTER)
     p.add_argument("--config", default="trader/config.json")
     a = ap.parse_args(argv)
     if not a.cmd:
@@ -1077,6 +1184,64 @@ def main(argv=None):
     except KeyboardInterrupt:
         print("scan.py: stopped", file=sys.stderr)
         return 1
+
+
+# ---------------------------------------------------------------- India wording
+# In India mode everything printed goes through localize(): New York / ET -> IST,
+# NYSE -> NSE, $ -> rupees in Indian digit grouping (Rs 1,00,000). US output is untouched.
+
+_WORDING = [
+    (re.compile(r"New York time"), "India time (IST)"),
+    (re.compile(r"\(New York\)"), "(IST)"),
+    (re.compile(r"New York"), "IST"),
+    (re.compile(r"\bNYSE\b"), "NSE"),
+    (re.compile(r"\bET\b"), "IST"),
+]
+_DOLLARS = re.compile(r"\$(\d[\d,]*)(\.\d+)?")
+
+
+def _rupees(m):
+    whole, frac = m.group(1).replace(",", ""), m.group(2) or ""
+    head, tail = whole[:-3], whole[-3:]
+    if head:
+        head = ",".join(re.findall(r"\d{1,2}(?=(?:\d\d)*$)", head)) + ","
+    return "\u20b9" + head + tail + frac
+
+
+def localize(text):
+    if not INDIA:
+        return text
+    for rx, new in _WORDING:
+        text = rx.sub(new, text)
+    return _DOLLARS.sub(_rupees, text)
+
+
+class _Localized(object):
+    """A stdout / stderr wrapper that localizes what is written to it."""
+
+    def __init__(self, stream):
+        self._stream = stream
+
+    def write(self, text):
+        text = localize(text)
+        try:
+            return self._stream.write(text)
+        except UnicodeEncodeError:  # a console that cannot show the rupee sign
+            return self._stream.write(text.replace("\u20b9", "Rs "))
+
+    def __getattr__(self, name):
+        return getattr(self._stream, name)
+
+
+def main(argv=None):
+    if not INDIA or isinstance(sys.stdout, _Localized):
+        return _main(argv)
+    out, err = sys.stdout, sys.stderr
+    sys.stdout, sys.stderr = _Localized(out), _Localized(err)
+    try:
+        return _main(argv)
+    finally:
+        sys.stdout, sys.stderr = out, err
 
 
 if __name__ == "__main__":

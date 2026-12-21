@@ -160,6 +160,13 @@ It never places an order, never edits an order to make it pass, never
 loosens a limit, never blocks a sell that only gets the user out, and never
 treats a PASS as the user's yes.
 
+## India (NSE)
+
+In India mode the ticker check accepts NSE and BSE symbols (`RELIANCE.NS`, `BAJAJ-AUTO.NS`,
+`M&M.NS`, `500325.BO`) and refuses bare US tickers; the window is 09:30 to 14:45 IST on NSE
+trading days, and the default limits are in rupees (see trader-budget). The US check allowed
+only tickers up to 5 letters, which would have blocked RELIANCE on its own.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

@@ -154,6 +154,13 @@ It never places, approves or schedules an order, never raises a limit on its
 own, never shrinks a stop to fit more shares, and never sizes options,
 margin or short positions.
 
+## India (NSE)
+
+Start from `config.india.example.json`: `"market": "IN"`, a Rs 1,00,000 budget, Rs 1,000 max loss
+a trade, Rs 3,000 a day, whole shares only (India has no fractional shares), flat by 15:15 and
+`"broker": "kite"`. The `*_usd` keys keep their names but hold rupees in India mode. Amounts
+print as rupees in Indian digit grouping (Rs 1,00,000).
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

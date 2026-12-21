@@ -141,6 +141,10 @@ does not click it or automate it. The route:
 - Never places an order, and never copies options trades.
 - Never automates the Senate agreement or any login.
 
+## India (NSE)
+
+US-only: it reads US Congress disclosures. India mode leaves it unchanged.
+
 ## Safety
 
 - Education and tooling, not financial advice. Nothing in this pack is a

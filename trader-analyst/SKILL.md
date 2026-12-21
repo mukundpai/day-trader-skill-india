@@ -116,6 +116,11 @@ so the summary read that 10-Q directly.
 - Never calls SEC without the User-Agent, and stays well under 10 requests a
   second.
 
+## India (NSE)
+
+US-only: the analyst reads SEC EDGAR filings, which do not cover NSE / BSE companies. India
+mode leaves it unchanged.
+
 ## Safety
 
 Education and tooling, not financial advice. This skill only reads filings.

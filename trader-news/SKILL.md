@@ -97,6 +97,12 @@ ticker has no news, say so rather than padding the brief.
 - Never hammers a server: one request per feed per ticker, a pause between
   calls, and SEC's 10 requests a second limit stays far away.
 
+## India (NSE)
+
+In India mode the Yahoo headline feed is asked for the India region, `.NS` symbols are sent as
+they are, and the SEC EDGAR part is skipped for NSE / BSE symbols (SEC has no Indian companies).
+NSE corporate announcements are not read yet.
+
 ## Safety
 
 Education and tooling, not financial advice. This skill only reads and

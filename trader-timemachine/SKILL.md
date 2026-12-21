@@ -156,6 +156,12 @@ and never calls a result a sure thing. It never prints a P&L or a profit.
 It never uses a bar that has not closed yet, and never mixes today's bars
 into the pool.
 
+## India (NSE)
+
+In India mode a full session is 75 five-minute bars, 9:15 to 15:30 IST, and the replays end at
+the plan's `flat_by` (15:15) unless you pass `--until`. Yahoo has the same 60 days of 5-minute
+bars for NSE symbols (`RELIANCE.NS`).
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

@@ -148,6 +148,12 @@ watched; with `add --opening-bell`, the bell rings at 9:30.
 It never places, cancels or changes an order, never claims a quote is
 live, and never predicts where a price is going.
 
+## India (NSE)
+
+In India mode `clock` uses the NSE calendar (9:15 to 15:30 IST, the NSE holiday list, no early
+closes), the opening bell is 9:15, and the flat-by alert from a plan rings at 15:15. Quotes come
+from Yahoo (`RELIANCE.NS`); Stooq's CSV is US-only.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

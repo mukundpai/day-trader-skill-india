@@ -1,0 +1,17 @@
+# NIFTY BANK, as Yahoo Finance spells the symbols. 14 banks since 31 Dec 2025, when NSE grew the
+# index from 12 to 14 and added UNIONBANK and YESBANK (NSE circular of 2 Dec 2025).
+# Check niftyindices.com after each March / September review and edit this file.
+AUBANK.NS
+AXISBANK.NS
+BANKBARODA.NS
+CANBK.NS
+FEDERALBNK.NS
+HDFCBANK.NS
+ICICIBANK.NS
+IDFCFIRSTB.NS
+INDUSINDBK.NS
+KOTAKBANK.NS
+PNB.NS
+SBIN.NS
+UNIONBANK.NS
+YESBANK.NS

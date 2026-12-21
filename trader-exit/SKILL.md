@@ -120,6 +120,11 @@ sizes it: a $50 max loss per trade buys floor(50 / 5.86) = 8 shares.
 It never places an order, never sizes a position, never widens a stop to
 make a plan pass, and never calls a stop a guarantee.
 
+## India (NSE)
+
+In India mode the default `flat_by` is 15:15 IST, before the brokers' intraday (MIS) auto
+square-off around 3:20 PM. Prices print in rupees. Everything else is the same plan.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

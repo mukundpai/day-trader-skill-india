@@ -200,6 +200,22 @@ buttons: Allow once, Deny. Allow once sends it to the paper account. The
 - Never calls `close_all_positions`, `cancel_all_orders`, option or crypto order tools on its own.
 - Never promises a fill price: a market order and a stop fill at whatever the market gives.
 
+## India (NSE): Zerodha Kite
+
+In India mode the default broker is `"kite"`, Zerodha's official Kite MCP server
+(https://mcp.kite.trade/mcp, source at github.com/zerodha/kite-mcp-server). Add it in Claude as a
+connector and sign in with your Zerodha account. Set its order tool to "Needs approval".
+
+- **Kite has no paper account.** With `"paper": true` (the default) nothing is ever sent: the
+  ticket tells you what to place yourself in the Kite app, and a yes only logs it. That is the
+  safer way to start.
+- With `"paper": false`, the ticket shows the exact arguments for the Kite `orders` tool
+  (`mode` place, `exchange` NSE, `tradingsymbol` RELIANCE, `product` MIS, `quantity`). A
+  bracket becomes the entry plus an SL-M stop-loss placed once the entry fills; the
+  take-profit is not sent (Kite has no OCO for intraday orders), so trader-alerts rings at the
+  target. Your yes, Claude's Allow once card and Kite's own approval form all come first.
+- MIS positions are squared off by Zerodha around 3:20 PM; the plan is flat by 15:15.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.
