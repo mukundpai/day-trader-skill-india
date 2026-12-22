@@ -227,10 +227,14 @@ class Pipeline(unittest.TestCase):
         mc = doc.get("monte_carlo") or doc.get("mc") or doc
         self.assertEqual(mc["until"], "15:15")   # replays end at the flat-by, not the 15:30 close
         self.assertEqual(mc["pool_sessions"], 60)
+        self.assertEqual(doc["costs"]["qty"], 63)         # Rs 80,000 / 1259.40, the India default max order
+        self.assertGreater(doc["costs"]["r"], 0)
 
         code, out, err = run(size, ["--write", "--now", "2026-12-18 09:42"])
         self.assertEqual(code, 0, err)
         self.assertIn("Max loss at the stop: 59 x 7.40 = \u20b9436.60", out)
+        self.assertIn("Charges for the round trip: \u20b973.26 if the stop hits", out)
+        self.assertIn("After charges: lose \u20b9509.86 at the stop", out)
         self.assertIn("75% of \u20b91,00,000", out)
 
         code, out, err = run(check, ["--now", "2026-12-18 09:42"])
@@ -251,8 +255,8 @@ class Pipeline(unittest.TestCase):
         self.assertIn("1. BUY 59 RELIANCE.NS  [risk check: PASS]", out)
         self.assertIn("stop-loss  1252.00", out)
         self.assertIn("target     1266.80", out)
-        self.assertIn("at risk    \u20b9436.60 if the stop fills at 1252.00", out)
-        self.assertIn("reward     \u20b9436.60 at the target, 1.0 : 1", out)
+        self.assertIn("at risk    \u20b9509.86 if the stop fills at 1252.00 | Groww charges \u20b973.26 included", out)
+        self.assertIn("reward     \u20b9436.60 at the target | \u20b9363.09 after charges | 1.0 : 1", out)
 
         # the dashboard reads the same files: steps done, the trade, its odds, the capital
         d = dash.collect("trader", ticket.parse_now("2026-12-18 09:43"), prices=False)
@@ -263,7 +267,7 @@ class Pipeline(unittest.TestCase):
         t = d["trades"][0]
         self.assertEqual((t["symbol"], t["qty"], t["stop"], t["target"], t["verdict"]),
                          ("RELIANCE.NS", 59.0, 1252.0, 1266.8, "PASS"))
-        self.assertEqual(t["risk"], 436.6)
+        self.assertEqual(t["risk"], 509.86)
         self.assertEqual(d["clock"], {"open": 555, "first": 570, "last": 885, "flat": 915, "close": 930})
         html = dash.page(d, False)
         self.assertIn("RELIANCE.NS", html)
@@ -271,10 +275,10 @@ class Pipeline(unittest.TestCase):
         run(ticket, ["approve", "--index", "1", "--reply", "yes, buy 59 RELIANCE.NS", "--now", "2026-12-18 09:44"])
         run(ticket, ["result", "--index", "1", "--status", "placed", "--now", "2026-12-18 09:45"])
         d = dash.collect("trader", ticket.parse_now("2026-12-18 09:46"), prices=False)
-        self.assertEqual((d["capital"]["taken"], d["capital"]["at_risk"]), (1, 436.6))  # a yes + placed = 1 trade
+        self.assertEqual((d["capital"]["taken"], d["capital"]["at_risk"]), (1, 509.86))  # a yes + placed = 1 trade
         self.assertTrue({s["key"]: s["done"] for s in d["steps"]}["place"])
         code, out, _ = run(ticket, ["sheet", "--now", "2026-12-18 09:46"])
-        self.assertIn("taken today: 1 trade | \u20b9436.60 at risk", out)
+        self.assertIn("taken today: 1 trade | \u20b9509.86 at risk", out)
 
         self.config({"market": "IN", "budget": 100000, "broker": "kite"})
         code, out, _ = run(ticket, ["show", "--now", "2026-12-18 09:42"])
@@ -479,6 +483,113 @@ class IndianNews(unittest.TestCase):
         self.assertTrue(rx["M&M.NS"].search("Auto stocks: M&M hits record"))
         self.assertTrue(rx["TCS.NS"].search("NSE: TCS"))
         self.assertFalse(rx["TCS.NS"].search("TCSL results"))
+
+
+class Charges(unittest.TestCase):
+    """Groww's intraday charges, worked by hand: buy 59 at 1259.40 (74,304.60), sell at 1252.00 (73,868)."""
+
+    def test_round_trip_by_hand(self):
+        c = size.round_trip_charges(59, 1259.40, 1252.00, size.CHARGE_TABLES["groww"])
+        self.assertEqual(c["brokerage"], 40.0)     # 0.1 % would be 74, so Rs 20 a side
+        self.assertEqual(c["stt"], 18.47)          # 0.025 % of the sell
+        self.assertEqual(c["stamp"], 2.23)         # 0.003 % of the buy
+        self.assertEqual(c["gst"], 8.02)           # 18 % of brokerage + exchange + SEBI
+        self.assertEqual(c["total"], 73.26)
+
+    def test_small_orders_pay_the_percentage(self):
+        c = size.round_trip_charges(8, 1259.40, 1266.80, size.CHARGE_TABLES["groww"])
+        self.assertEqual(c["brokerage"], 20.21)    # 0.1 % of 10,075.20 + 0.1 % of 10,134.40
+
+    def test_sizing_keeps_charges_inside_the_max_loss(self):
+        plan = {"symbol": "RELIANCE.NS", "side": "buy", "entry": 1259.40, "stop": 1252.00, "target": 1266.80}
+        s = size.size_trade(plan, {"budget": 15000, "max_loss_per_trade_usd": 100, "max_order_usd": 12000,
+                                   "max_position_pct": 100, "charges": "groww"})
+        self.assertLessEqual(s["max_loss"], 100)
+        self.assertEqual(s["qty"], 9)              # 13 by the gross risk; charges take 4 shares off
+        self.assertGreater(s["max_loss"], s["max_loss_gross"])
+        none = size.size_trade(plan, {"budget": 20000, "max_loss_per_trade_usd": 100, "max_position_pct": 100,
+                                      "charges": "none"})
+        self.assertEqual((none["qty"], none["max_loss"]), (13, 96.2))
+
+    def test_the_risk_check_counts_them(self):
+        self.assertEqual(check.round_trip_charges(59, 1259.40, 1252.00, check.charge_rates({})), 73.26)
+        self.assertIsNone(check.charge_rates({"charges": "none"}))
+
+    def test_the_time_machine_takes_them_off_the_average_r(self):
+        c = tm.costs_in_r({"entry": 1259.40, "risk_per_share": 7.40},
+                          {"max_order_inr": 12000, "max_loss_per_trade_inr": 500})
+        self.assertEqual(c["qty"], 9)
+        self.assertAlmostEqual(c["r"], c["rupees"] / (9 * 7.40), places=3)
+
+
+class TicksAndTrail(unittest.TestCase):
+    def test_nse_tick_table(self):
+        D = exit_.Decimal
+        self.assertEqual([str(exit_.nse_tick(p)) for p in (56.11, 250, 999.95, 1000.05, 4999, 7200, 15000, 25000)],
+                         ["0.01", "0.05", "0.05", "0.10", "0.10", "0.50", "1", "5"])
+        self.assertEqual(exit_.to_tick(D("392.27")), D("392.25"))
+        self.assertEqual(exit_.to_tick(D("392.27"), down=False), D("392.30"))
+        self.assertEqual(exit_.to_tick(D("1252.04")), D("1252.00"))
+
+    def test_plan_prices_sit_on_the_grid(self):
+        c = exit_.compute(392.25, "price", exit_.D("389.73"), "r", exit_.D("2"))
+        self.assertEqual(str(c["stop"]), "389.70")                 # 5-paise ticks between 250 and 1,000
+        self.assertEqual(str(c["target"]), "397.35")               # 392.25 + 2 x 2.55 = 397.35
+        self.assertIn("tick", c["stop_detail"])
+
+    def bars(self, closes, highs=None):
+        return [{"t": i, "h": (highs or closes)[i] + 0.5, "l": closes[i] - 0.5, "c": closes[i]}
+                for i in range(len(closes))]
+
+    def test_trail_holds_then_breakeven_then_trails(self):
+        plan = {"entry": 100.0, "stop": 98.0, "target": 106.0, "entry_bar": 0}
+        t = exit_.trail_stop(plan, self.bars([100, 101, 101.5]))
+        self.assertEqual((t["stage"], t["move"], str(t["stop"])), ("hold", False, "98.00"))
+        t = exit_.trail_stop(plan, self.bars([100, 101, 102.2]), cost_per_share=exit_.Decimal("0.03"))
+        self.assertEqual((t["stage"], t["move"], str(t["stop"])), ("breakeven", True, "100.03"))
+        t = exit_.trail_stop(plan, self.bars([100, 101, 102, 103, 104.5]))
+        self.assertEqual(t["stage"], "trail")
+        self.assertGreater(t["stop"], exit_.Decimal("100"))
+        self.assertFalse(t["target_reached"])
+
+    def test_a_trailing_stop_never_moves_down(self):
+        plan = {"entry": 100.0, "stop": 98.0, "target": 110.0, "entry_bar": 0, "trail_stop": 102.0}
+        t = exit_.trail_stop(plan, self.bars([100, 104.5, 102.5]))
+        self.assertEqual(str(t["stop"]), "102.00")
+
+    def test_trail_on_the_fixture(self):
+        code, out, err = run(exit_, ["trail", "--offline", self.chart, "--now", "2026-12-18 11:20",
+                                     "--plan", self.plan])
+        self.assertEqual(code, 0, err)
+        self.assertIn("MOVE THE STOP: in the Groww app", out)
+        self.assertIn("reached your target", out)
+
+    def setUp(self):
+        self.tmp = tempfile.mkdtemp()
+        self.chart = os.path.join(self.tmp, "RELIANCE.NS.json")
+        with open(self.chart, "w") as fh:
+            json.dump(fx.chart(), fh)
+        self.plan = os.path.join(self.tmp, "plan.json")
+        with open(self.plan, "w") as fh:
+            json.dump({"symbol": "RELIANCE.NS", "date": "2026-12-18", "entry": 1259.4, "stop": 1252.0,
+                       "target": 1266.8, "entry_bar": 4, "interval": "5m", "flat_by": "15:15"}, fh)
+
+
+class DailyTrend(unittest.TestCase):
+    def test_up_down_mixed(self):
+        rising = [100 + i for i in range(60)]
+        self.assertEqual(scan.daily_trend(rising, 160)["trend"], "up")
+        self.assertEqual(scan.daily_trend(list(reversed(rising)), 99)["trend"], "down")
+        self.assertEqual(scan.daily_trend(rising, 140)["trend"], "mixed")   # under the 20-day
+        self.assertIsNone(scan.daily_trend(rising[:30], 130))               # too few days
+
+    def test_hits_get_the_trend(self):
+        trading_dates = [datetime.date(2026, 9, 1) + datetime.timedelta(days=i) for i in range(80)]
+        ser = {"t": [int(datetime.datetime(d.year, d.month, d.day, 4, 0).timestamp()) for d in trading_dates],
+               "c": [100.0 + i for i in range(80)]}
+        hits = scan.add_trends([{"symbol": "X.NS", "price": 190.0}], {"X.NS": ser},
+                               datetime.datetime(2026, 12, 21, 6, 0))
+        self.assertEqual(hits[0]["daily_trend"]["trend"], "up")
 
 
 class RupeeKeys(unittest.TestCase):

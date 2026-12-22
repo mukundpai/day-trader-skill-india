@@ -304,6 +304,8 @@ def daily_sheet(orders, cfg, risk, state, today):
                 total_cap += cap
         if loss is not None:
             line = "   at risk    %s if the stop fills at %s" % (_money(loss), _p(stop))
+            if _f(plan.get("charges_at_stop")):
+                line += " | Groww charges %s included" % _money(_f(plan["charges_at_stop"]))
             if per_trade:
                 line += " (limit %s)" % _money(per_trade)
             out.append(line)
@@ -311,8 +313,10 @@ def daily_sheet(orders, cfg, risk, state, today):
         if q and entry and target:
             gain = round(abs(target - entry) * q, 2)
             rr = abs(target - entry) / abs(entry - stop) if stop and entry != stop else None
-            out.append("   reward     %s at the target%s" % (_money(gain),
-                                                            ", %.1f : 1" % rr if rr else ""))
+            net = _f(plan.get("reward_net"))
+            out.append("   reward     %s at the target%s%s" % (
+                _money(gain), (" | %s after charges" % _money(net)) if net is not None else "",
+                " | %.1f : 1" % rr if rr else ""))
         if o.get("why"):
             out.append("   why        %s" % o["why"])
         if verdict != "PASS":

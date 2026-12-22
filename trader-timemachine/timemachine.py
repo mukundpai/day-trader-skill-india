@@ -834,7 +834,8 @@ def report(doc):
             lines.append("History: the same rule never fired in those %d sessions." % h["sessions"])
     else:
         lines.append("History: " + h.get("note", "skipped."))
-    lines += ["", doc["verdict"]] + list(doc.get("verdict_notes") or []) + [""]
+    lines += [""] + cost_lines(doc)
+    lines += [doc["verdict"]] + list(doc.get("verdict_notes") or []) + [""]
     for w in doc.get("warnings") or []:
         lines.append("Note: " + w + ".")
     if doc["data"]["short_sessions_left_out"]:
@@ -912,8 +913,83 @@ def compute(a):
     return time_machine(text, plan, now, a.replays, a.seed, a.window, until, source)
 
 
+# Groww's equity intraday charges (the table in trader-budget/size.py). Charges are paid on
+# every round trip, win or lose, so they come straight off the average R.
+GROWW_CHARGES = {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
+                 "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0}
+
+
+def _charges(qty, buy, sell, rates):
+    bv, sv = qty * buy, qty * sell
+    cap = rates.get("brokerage_max") or float("inf")
+    brokerage = min(cap, bv * rates["brokerage_pct"] / 100.0) + min(cap, sv * rates["brokerage_pct"] / 100.0)
+    exchange = (bv + sv) * rates["exchange_pct"] / 100.0
+    sebi = (bv + sv) * rates["sebi_pct"] / 100.0
+    gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
+    return brokerage + sv * rates["stt_sell_pct"] / 100.0 + exchange + sebi + bv * rates["stamp_buy_pct"] / 100.0 + gst
+
+
+def costs_in_r(plan, cfg):
+    """India: what one round trip costs in R, for the size trader-budget would most likely pick."""
+    if not INDIA:
+        return None
+    want = cfg.get("charges", "groww")
+    if want in (None, False, "none", "off", ""):
+        return None
+    rates = dict(GROWW_CHARGES)
+    if isinstance(want, dict):
+        rates.update({k: float(v) for k, v in want.items() if k in rates})
+
+    def num(*keys, default):
+        for k in keys:
+            try:
+                return float(cfg[k])
+            except (KeyError, TypeError, ValueError):
+                pass
+        return default
+    entry, risk = float(plan["entry"]), float(plan["risk_per_share"])
+    if entry <= 0 or risk <= 0:
+        return None
+    max_order = num("max_order_inr", "max_order_usd", default=80000.0)
+    max_loss = num("max_loss_per_trade_inr", "max_loss_per_trade_usd", default=1000.0)
+    qty = int(min(max_order // entry, max_loss // risk))
+    if qty <= 0:
+        return None
+    rupees = _charges(qty, entry, entry, rates)
+    return {"qty": qty, "order": round(qty * entry, 2), "rupees": round(rupees, 2),
+            "r": round(rupees / (qty * risk), 3)}
+
+
+def _read_cfg(path=os.path.join("trader", "config.json")):
+    try:
+        with open(path, encoding="utf-8") as fh:
+            cfg = json.load(fh)
+        return cfg if isinstance(cfg, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def cost_lines(doc):
+    c = doc.get("costs")
+    if not c:
+        return []
+    m, h = doc["mc"], doc["history"]
+    out = ["After charges: about $%.2f a round trip for %d shares ($%.0f order) on Groww, %.3fR a trade."
+           % (c["rupees"], c["qty"], c["order"], c["r"]),
+           "  Average R after charges: %+.3f (before: %+.3f)." % (m["avg_R"] - c["r"], m["avg_R"])]
+    if h.get("triggered"):
+        out.append("  History after charges: %+.3f (before: %+.3f)." % (h["avg_R"] - c["r"], h["avg_R"]))
+    if m["avg_R"] > 0 >= m["avg_R"] - c["r"]:
+        out.append("  The charges eat the whole edge: a bigger stop distance (fewer shares, same rupee "
+                   "risk) or a bigger target makes them a smaller share of each trade.")
+    return out + [""]
+
+
 def cmd_run(a):
     doc = compute(a)
+    costs = costs_in_r(doc["plan"], _read_cfg())
+    if costs:
+        doc["costs"] = costs
     if a.write:
         _write(a.write, doc)
     if a.json:

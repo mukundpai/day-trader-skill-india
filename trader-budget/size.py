@@ -120,7 +120,18 @@ if INDIA:
     # account (the *_usd keys are in your account's currency): Rs 1,000 max loss a trade (1 %).
     DEFAULTS = dict(DEFAULTS, max_order_usd=80000, min_order_usd=100, max_loss_per_trade_usd=1000,
                     max_daily_loss_usd=3000, no_entries_before="09:30", no_entries_after="14:45",
-                    flat_by="15:15", fractional=False, broker="groww")
+                    flat_by="15:15", fractional=False, broker="groww", charges="groww")
+
+# What an intraday round trip costs on the NSE, in percent of the trade value unless named
+# otherwise. Groww's published equity intraday rates (Dec 2026): brokerage 0.1 % of the order or
+# Rs 20, whichever is lower, on each side; STT 0.025 % on the sell; NSE transaction charge
+# 0.00297 % both sides; SEBI fee 0.0001 % both sides; stamp duty 0.003 % on the buy; GST 18 % on
+# brokerage + transaction charge + SEBI fee. Override any of them with "charges": {...} in
+# trader/config.json, or "charges": "none" to leave them out. The contract note is the final word.
+CHARGE_TABLES = {
+    "groww": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
+              "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
+}
 
 
 class SizeError(Exception):
@@ -347,6 +358,55 @@ def money(x):
     return "$" + "{:,.2f}".format(x)
 
 
+# ---------------------------------------------------------------- charges (India)
+
+def charge_rates(cfg):
+    """The charge table the config asks for, or None (no charges counted)."""
+    if not INDIA:
+        return None
+    want = (cfg or {}).get("charges", DEFAULTS.get("charges"))
+    if want in (None, False, "none", "off", ""):
+        return None
+    if isinstance(want, dict):
+        base = dict(CHARGE_TABLES.get(str(want.get("table", "groww")).lower(), CHARGE_TABLES["groww"]))
+        for k, v in want.items():
+            if k in base and _f(v) is not None:
+                base[k] = _f(v)
+        return base
+    table = CHARGE_TABLES.get(str(want).strip().lower())
+    if table is None:
+        raise SizeError("\"charges\": %r is not one I know: use \"groww\", \"none\" or a table of rates" % want)
+    return dict(table)
+
+
+def round_trip_charges(qty, buy, sell, rates):
+    """Buy qty at buy, sell at sell: the charges, item by item, and the total (2 decimals)."""
+    if not rates or qty <= 0:
+        return {"total": 0.0}
+    bv, sv = qty * float(buy), qty * float(sell)
+    pct = rates["brokerage_pct"] / 100.0
+    cap = rates.get("brokerage_max") or float("inf")
+    brokerage = min(cap, bv * pct) + min(cap, sv * pct)
+    stt = sv * rates["stt_sell_pct"] / 100.0
+    exchange = (bv + sv) * rates["exchange_pct"] / 100.0
+    sebi = (bv + sv) * rates["sebi_pct"] / 100.0
+    stamp = bv * rates["stamp_buy_pct"] / 100.0
+    gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
+    out = {"brokerage": brokerage, "stt": stt, "exchange": exchange, "sebi": sebi, "stamp": stamp, "gst": gst}
+    out = {k: round(v, 2) for k, v in out.items()}
+    out["total"] = round(brokerage + stt + exchange + sebi + stamp + gst, 2)
+    return out
+
+
+def shares_within_loss(max_loss, entry, stop, rates):
+    """The most whole shares whose loss at the stop, charges included, stays within max_loss."""
+    risk = entry - stop
+    q = shares_for(max_loss, risk)
+    while q > 0 and q * risk + round_trip_charges(q, entry, stop, rates)["total"] > max_loss + 0.005:
+        q -= 1
+    return q
+
+
 # ---------------------------------------------------------------- plan mode (the default)
 
 def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=None):
@@ -411,8 +471,13 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     available = max(round(available, 2), 0.0)
 
     limits = []
+    rates = charge_rates(c)
     max_loss = _f(c.get("max_loss_per_trade_usd"))
-    if max_loss:
+    if max_loss and rates:
+        limits.append({"name": "max loss", "usd": max_loss, "per": risk,
+                       "shares": shares_within_loss(max_loss, ref, stop, rates),
+                       "how": "%s max loss / %s risk a share, charges included" % (money(max_loss), _price(risk))})
+    elif max_loss:
         limits.append({"name": "max loss", "usd": max_loss, "per": risk, "shares": shares_for(max_loss, risk),
                        "how": "%s max loss / %s risk a share" % (money(max_loss), _price(risk))})
     cap_pct = _f(c.get("max_position_pct"))
@@ -432,7 +497,12 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     for l in limits:
         l["binds"] = l["name"] == bound[0]
     cost = round(qty * ref, 2)
-    loss = round(qty * risk_c / 100.0, 2)
+    loss_gross = round(qty * risk_c / 100.0, 2)
+    at_stop = round_trip_charges(qty, ref, stop, rates)
+    at_target = round_trip_charges(qty, ref, target, rates)
+    loss = round(loss_gross + at_stop["total"], 2)
+    reward_gross = round(qty * reward_c / 100.0, 2)
+    reward_net = round(reward_gross - at_target["total"], 2)
     refusal = None
     if qty == 0:
         if bound[0] == "max loss":
@@ -457,7 +527,9 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         "stop_label": plan.get("stop_label", ""), "target_label": plan.get("target_label", ""),
         "budget": budget, "cash_buffer_pct": buf_pct, "cash_buffer": cash_buffer, "cash_available": available,
         "max_loss_per_trade_usd": max_loss, "limits": limits, "qty": qty, "bound_by": bound[0],
-        "cost": cost, "max_loss": loss, "flat_by": plan.get("flat_by") or c.get("flat_by"),
+        "cost": cost, "max_loss": loss, "max_loss_gross": loss_gross, "charges": rates is not None,
+        "charges_at_stop": at_stop, "charges_at_target": at_target, "reward": reward_gross,
+        "reward_net": reward_net, "flat_by": plan.get("flat_by") or c.get("flat_by"),
         "order_type": "limit" if limit is not None else "market", "refusal": refusal,
     }
 
@@ -475,7 +547,9 @@ def bracket_order(s):
            % (setup, s["symbol"], s["qty"], {"max loss": "%s max loss per trade" % money(s["max_loss_per_trade_usd"] or 0),
                                              "position cap": "position cap", "max order": "max order",
                                              "cash": "cash after the buffer"}[s["bound_by"]],
-              s["qty"], _price(s["risk_per_share"]), money(s["max_loss"])))
+              s["qty"], _price(s["risk_per_share"]), money(s["max_loss_gross"])))
+    if s.get("charges"):
+        why += " + %s charges = %s" % (money(s["charges_at_stop"]["total"]), money(s["max_loss"]))
     o.update({
         "order_class": "bracket",
         "take_profit_limit_price": _price(s["target"]),
@@ -485,6 +559,9 @@ def bracket_order(s):
                  "risk_per_share": s["risk_per_share"], "max_loss": s["max_loss"], "setup": s["setup"],
                  "entry_time": s["entry_time"], "flat_by": s["flat_by"]},
     })
+    if s.get("charges"):
+        o["plan"].update({"charges_at_stop": s["charges_at_stop"]["total"],
+                          "charges_at_target": s["charges_at_target"]["total"], "reward_net": s["reward_net"]})
     return o
 
 
@@ -515,7 +592,16 @@ def plan_report(s, order, notes=()):
         return "\n".join(lines)
     lines.append("Size: %d shares of %s = %s at %s. Max loss at the stop: %d x %s = %s."
                  % (s["qty"], s["symbol"], money(s["cost"]), _price(s["entry"]), s["qty"],
-                    _price(s["risk_per_share"]), money(s["max_loss"])))
+                    _price(s["risk_per_share"]), money(s["max_loss_gross"])))
+    if s.get("charges"):
+        cs, ct = s["charges_at_stop"], s["charges_at_target"]
+        lines.append("Charges for the round trip: %s if the stop hits (brokerage %s | STT %s | exchange %s | "
+                     "stamp %s | GST %s | SEBI %s), %s at the target."
+                     % (money(cs["total"]), money(cs["brokerage"]), money(cs["stt"]), money(cs["exchange"]),
+                        money(cs["stamp"]), money(cs["gst"]), money(cs["sebi"]), money(ct["total"])))
+        net_rr = s["reward_net"] / s["max_loss"] if s["max_loss"] else 0
+        lines.append("After charges: lose %s at the stop | make %s at the target | reward:risk %.2f."
+                     % (money(s["max_loss"]), money(s["reward_net"]), net_rr))
     lines.append("A stop is an order, not a promise: in a fast market it can fill below %s." % _price(s["stop"]))
     lines.append("")
     lines.append("Proposed bracket order (%s, nothing has been placed):" % ORDER_SHAPE)

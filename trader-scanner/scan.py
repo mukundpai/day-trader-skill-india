@@ -581,6 +581,34 @@ def daily_closes(series, now_utc):
     return sorted(out.items())
 
 
+def daily_trend(closes, price):
+    """The higher time frame for an intraday breakout: price vs its 20- and 50-day averages.
+    up    price > 20-day > 50-day: the day's breakout goes with the daily trend
+    down  price < 20-day < 50-day: against it, breakouts fail more often
+    mixed anything else; None with fewer than 50 daily closes."""
+    if len(closes) < 50 or price is None:
+        return None
+    sma20 = sum(closes[-20:]) / 20.0
+    sma50 = sum(closes[-50:]) / 50.0
+    trend = "up" if price > sma20 > sma50 else "down" if price < sma20 < sma50 else "mixed"
+    return {"trend": trend, "sma20": round(sma20, 2), "sma50": round(sma50, 2)}
+
+
+TREND_MARK = {"up": "with the daily trend", "down": "AGAINST the daily trend", "mixed": "daily trend mixed"}
+
+
+def add_trends(hits, daily, now_utc):
+    """daily = {SYM: spark series of 1-day bars}; sets hit["daily_trend"] where it can."""
+    for h in hits:
+        ser = daily.get(h["symbol"])
+        if not ser:
+            continue
+        t = daily_trend([c for _, c in daily_closes(ser, now_utc)], h["price"])
+        if t:
+            h["daily_trend"] = t
+    return hits
+
+
 def find_setups(closes):
     """closes (oldest first, >= 30) -> (setup keys, numbers)."""
     c = closes
@@ -1086,6 +1114,13 @@ def cmd_orb(a):
                                      a.max_confirm)
     failed = dict(failed or {})
     failed.update(failed2)
+    if INDIA and hits and not a.offline and not a.no_trend:
+        progress(a, "Daily trend: 3 months of daily closes for the %d hit%s..." % (len(hits), "" if len(hits) == 1 else "s"))
+        try:
+            daily, _ = fetch_spark([h["symbol"] for h in hits], "3mo", "1d", a.pause, a)
+            add_trends(hits, daily, now)
+        except ScanError as e:
+            progress(a, "  daily trend skipped: %s" % e)
     nfailed = len([s for s in symbols if s in failed])
     as_of = "%s %s %s" % (day.isoformat(), cutoff.strftime("%H:%M"), "IST" if INDIA else "ET")
     doc = {"created_by": "trader-scanner", "created_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "mode": "orb",
@@ -1117,8 +1152,13 @@ def cmd_orb(a):
               % (len(hits), ("the %s checked" % "{:,}".format(counts["confirmed"])) if counts["unconfirmed"]
                  else "{:,}".format(counts["scanned"]), clock_label(cutoff)))
         for h in hits[:a.show]:
-            print("  %8s  %-6s %10s  range %s to %s  %+.2f%% over" % (
-                h["at"], h["symbol"], money(h["price"]), _p(h["or_low"]), _p(h["or_high"]), h["pct_over"]))
+            tr = (h.get("daily_trend") or {}).get("trend")
+            print("  %8s  %-6s %10s  range %s to %s  %+.2f%% over%s" % (
+                h["at"], h["symbol"], money(h["price"]), _p(h["or_low"]), _p(h["or_high"]), h["pct_over"],
+                ("  | " + TREND_MARK[tr]) if tr else ""))
+        if any(h.get("daily_trend") for h in hits):
+            print("Daily trend: price above its 20-day average and the 20-day above the 50-day is \"with\". "
+                  "A breakout against the daily trend is the weaker trade.")
         if len(hits) > a.show:
             print("  ... and %d more in the watchlist (--show N for more)." % (len(hits) - a.show))
     else:
@@ -1174,6 +1214,7 @@ def _main(argv=None):
     p.add_argument("--until", help="no new entries after HH:MM (default: config no_entries_after, %s)"
                    % NO_ENTRIES_AFTER)
     p.add_argument("--config", default="trader/config.json")
+    p.add_argument("--no-trend", action="store_true", help="skip the daily-trend check on the hits")
     a = ap.parse_args(argv)
     if not a.cmd:
         ap.print_help()

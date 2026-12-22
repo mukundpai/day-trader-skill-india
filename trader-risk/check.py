@@ -173,7 +173,7 @@ if INDIA:
     # currency): Rs 1,000 max loss a trade (1 %), Rs 3,000 a day, Rs 80,000 an order.
     DEFAULTS = dict(DEFAULTS, max_order_usd=80000, min_order_usd=100, max_loss_per_trade_usd=1000,
                     max_daily_loss_usd=3000, no_entries_before="09:30", no_entries_after="14:45",
-                    flat_by="15:15")
+                    flat_by="15:15", charges="groww")
     NYSE_HOLIDAYS = NSE_HOLIDAYS
     NYSE_EARLY_CLOSE = {}  # the NSE has no early closes
     CALENDAR_YEARS = NSE_CALENDAR_YEARS
@@ -335,6 +335,41 @@ def rupee_keys(cfg):
         if isinstance(k, str) and k.endswith("_inr"):
             out[k[:-4] + "_usd"] = v
     return out
+
+
+# Groww's equity intraday charges (the same table as trader-budget/size.py): the loss at the
+# stop counts them, so "max loss" is what actually leaves your account.
+CHARGE_TABLES = {
+    "groww": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
+              "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
+}
+
+
+def charge_rates(cfg):
+    if not INDIA:
+        return None
+    want = (cfg or {}).get("charges", DEFAULTS.get("charges"))
+    if want in (None, False, "none", "off", ""):
+        return None
+    if isinstance(want, dict):
+        base = dict(CHARGE_TABLES.get(str(want.get("table", "groww")).lower(), CHARGE_TABLES["groww"]))
+        base.update({k: float(v) for k, v in want.items() if k in base and _f(v) is not None})
+        return base
+    return dict(CHARGE_TABLES.get(str(want).strip().lower(), CHARGE_TABLES["groww"]))
+
+
+def round_trip_charges(qty, buy, sell, rates):
+    """The total charges to buy qty at buy and sell at sell (2 decimals)."""
+    if not rates or not qty or qty <= 0:
+        return 0.0
+    bv, sv = qty * float(buy), qty * float(sell)
+    cap = rates.get("brokerage_max") or float("inf")
+    brokerage = min(cap, bv * rates["brokerage_pct"] / 100.0) + min(cap, sv * rates["brokerage_pct"] / 100.0)
+    exchange = (bv + sv) * rates["exchange_pct"] / 100.0
+    sebi = (bv + sv) * rates["sebi_pct"] / 100.0
+    gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
+    return round(brokerage + sv * rates["stt_sell_pct"] / 100.0 + exchange + sebi
+                 + bv * rates["stamp_buy_pct"] / 100.0 + gst, 2)
 
 
 def fingerprint(order):
@@ -665,10 +700,15 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     risk_ps = risk_c / 100.0
                     shares = q if q is not None else ((value or 0) / ref)
                     max_loss = round(shares * risk_ps, 2)
+                    fees = round_trip_charges(shares, ref, stop, charge_rates(c)) if long else 0.0
+                    gross = max_loss
+                    max_loss = round(max_loss + fees, 2)
                     cap = _f(c.get("max_loss_per_trade_usd"))
                     if cap and max_loss > cap + CENT:
-                        later.append("loss: %s shares x %s risk a share = %s at the stop, over your %s max loss "
-                                     "per trade" % (_num(shares), _p(risk_ps), money(max_loss), money(cap)))
+                        later.append("loss: %s shares x %s risk a share = %s at the stop%s, over your %s max loss "
+                                     "per trade" % (_num(shares), _p(risk_ps), money(gross),
+                                                    (" + %s charges = %s" % (money(fees), money(max_loss))) if fees else "",
+                                                    money(cap)))
                     min_rr = _f(c.get("min_reward_risk"))
                     if target:
                         if (long and target <= ref + CENT) or (not long and target >= ref - CENT):

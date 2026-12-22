@@ -44,6 +44,7 @@ def _load(path, name):
 ticket = _load(os.path.join(HERE, "ticket.py"), "trader_ticket_for_dashboard")
 alerts = _load(os.path.join(os.path.dirname(HERE), "trader-alerts", "alerts.py"),
                "trader_alerts_for_dashboard")
+exitplan = _load(os.path.join(os.path.dirname(HERE), "trader-exit", "exit.py"), "trader_exit_for_dashboard")
 INDIA = bool(getattr(ticket, "INDIA", False))
 OFFSET = datetime.timedelta(hours=5, minutes=30) if INDIA else None
 CHART_URL = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=1d&interval=5m"
@@ -172,6 +173,35 @@ def _real_now():
     return datetime.datetime.now(datetime.timezone.utc).replace(microsecond=0, tzinfo=None)
 
 
+def trail_advice(t, plan, orders):
+    """trader-exit's trailing-stop rule on the bars drawn: where the stop-loss belongs now."""
+    if exitplan is None or not t.get("bars") or not t.get("entry") or not t.get("stop"):
+        return None
+    p = dict(plan) if str(plan.get("symbol", "")).upper() == t["symbol"] else {}
+    p.update({"entry": t["fill"] or t["entry"], "stop": t["stop"], "target": t["target"]})
+    first = 9 * 60 + 15 if INDIA else 9 * 60 + 30
+    bars = []
+    for b in t["bars"]:
+        hh, mm = (int(x) for x in b[0].split(":"))
+        bars.append({"slot": (hh * 60 + mm - first) // 5, "h": b[2], "l": b[3], "c": b[4]})
+    eb = p.get("entry_bar")
+    if eb is not None:
+        bars = [b for b in bars if b["slot"] > int(eb)]
+        p["entry_bar"] = None
+    cost = 0
+    for o in orders:
+        op = o.get("plan") or {}
+        if str(o.get("symbol", "")).upper() == t["symbol"] and _f(op.get("charges_at_stop")) and _f(o.get("qty")):
+            cost = _f(op["charges_at_stop"]) / _f(o["qty"])
+    try:
+        a = exitplan.trail_stop(p, bars, p.get("trail_stop"), exitplan.Decimal(str(round(cost, 4))))
+    except Exception:  # advice only: a bad plan must not take the page down
+        return None
+    return {"stage": a["stage"], "stop": float(a["stop"]), "was": float(a.get("was") or t["stop"]),
+            "move": bool(a["move"]), "why": a["why"], "hit": bool(a.get("hit")),
+            "target_reached": bool(a.get("target_reached")), "r_best": float(a["r_best"]) if a.get("r_best") is not None else None}
+
+
 def collect(root="trader", now_utc=None, prices=True):
     pinned = now_utc is not None  # a pretend time (--now): no bars after it
     now_utc = now_utc or _real_now()
@@ -276,6 +306,8 @@ def collect(root="trader", now_utc=None, prices=True):
         if t["fill"] and t["price"] and t["qty"] and t["status"] in ("placed", "filled"):
             sign = 1 if t["side"] == "BUY" else -1
             t["pnl"] = round(sign * (t["price"] - t["fill"]) * t["qty"], 2)
+        if t["status"] in ("placed", "filled") and t["side"] == "BUY":
+            t["trail"] = trail_advice(t, plan, orders)
     if days["size"] != today:
         for t in trades:
             t["stale"] = days["size"]
@@ -405,6 +437,10 @@ section.trades{margin-top:14px}
 .figs div{background:var(--sunk);border-radius:10px;padding:10px 12px}
 .figs small{display:block;font-size:13px;color:var(--mute)}
 .figs b{font:600 22px/1.2 "Inter Tight",sans-serif}
+.trail .row{display:flex;justify-content:space-between;align-items:baseline;gap:8px}
+.ladder{display:flex;gap:3px;margin:8px 0 10px}
+.ladder span{flex:1;font-size:11.5px;padding:5px 6px;border-radius:5px;background:var(--sunk);color:var(--mute);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ladder span.on{background:var(--green);color:var(--panel)}
 .odds .split{display:flex;height:12px;border-radius:6px;overflow:hidden;gap:2px;margin:8px 0 6px}
 .odds .split i{display:block;height:100%;width:0;transition:width 1.1s ease}
 .row{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;font-size:14px}
@@ -510,6 +546,8 @@ function tick(){const n=nowM(), m=mins(), ph=phases(), a=ph[0].from, b=ph.at(-1)
   else {cur=ph.find(p=>m>=p.from&&m<p.to); name=cur.name; what=cur.what; todo=cur.todo; start=cur.from; end=cur.to;}
   const k=nextStep(); if(DATA.trading_day&&cur&&cur.name==="Entry window"&&k>=0&&k>=2){const s=DATA.steps[k]; todo="Next step: "+s.label.toLowerCase()+" ("+s.what+"). Ask Claude for "+s.skill;}
   if(DATA.trades.some(t=>t.status==="placed"||t.status==="filled")&&cur&&cur.name!=="Flat") todo="Manage your open trade: stop-loss and target set, out by "+DATA.flat_by;
+  const mv=DATA.trades.find(t=>t.trail&&t.trail.move&&!t.trail.hit&&!t.trail.target_reached);
+  if(mv&&cur&&cur.name!=="Flat") todo="Move the "+mv.symbol.replace(/\.(NS|BO)$/,"")+" stop-loss up to "+P(mv.trail.stop)+(mv.trail.stage==="breakeven"?" (breakeven)":"")+" in the app";
   $("phase").textContent=name; $("phaseWhat").textContent=what; $("todo").textContent=todo;
   const arc=$("arc"); if(end!=null){const left=Math.max(0,(end-m)*60), frac=start!=null&&end>start?Math.min(1,(m-start)/(end-start)):0;
     arc.style.strokeDashoffset=326.7*(1-frac); const h=Math.floor(left/3600), mm=Math.floor(left%3600/60), ss=Math.floor(left%60);
@@ -575,6 +613,13 @@ function drawTrades(){const box=$("trades"); box.replaceChildren(); $("tradesTit
       side.append(el("div",{cls:"odds"},el("div",{cls:"row"},el("b",{},"Time Machine, "+(o.replays||10000).toLocaleString("en-IN")+" replays"),el("span",{cls:"mute"},pt-ps<10?"close to a coin flip":pt>ps?"leans to the target":"leans to the stop")),sp,
         el("div",{cls:"row num"},el("span",{style:"color:var(--green)"},"\u25b2 target first "+pt+"%"),el("span",{style:"color:var(--red)"},"\u25bc stop first "+ps+"%"))));
       requestAnimationFrame(()=>requestAnimationFrame(()=>{const [a,b,c]=sp.children; a.style.width=pt+"%"; b.style.width=ps+"%"; c.style.width=pn+"%";}));}
+    if(t.trail){const tr=t.trail, steps=[["hold","Under 1R"],["breakeven","1R: breakeven"],["trail","2R: trail"],["tight","3R: tight"]], at=steps.findIndex(x=>x[0]===tr.stage);
+      side.append(el("div",{cls:"how trail"},el("div",{cls:"row"},el("b",{},"Trailing stop"),el("span",{cls:"mute num"},tr.r_best!=null?"best so far "+tr.r_best.toFixed(2)+"R":"")),
+        el("div",{cls:"ladder"},steps.map((x,i)=>el("span",{cls:i<=at?"on":""},x[1]))),
+        tr.target_reached?el("div",{},el("b",{style:"color:var(--green)"},"Target reached: "),"if your target order was in, you are out with the profit."):
+        tr.hit?el("div",{},el("b",{style:"color:var(--red)"},"Stop touched: "),"check the app, you may be out."):
+        tr.move?el("div",{},el("b",{style:"color:var(--green)"},"Move the stop-loss: "),P(tr.was)+" \u2192 "+P(tr.stop)+". ",el("span",{cls:"mute"},tr.why+".")):
+        el("div",{},el("b",{},"Keep the stop-loss at "+P(tr.stop)+". "),el("span",{cls:"mute"},tr.why+"."))));}
     if(t.verdict==="BLOCK") side.append(el("div",{cls:"how"},el("b",{style:"color:var(--red)"},"Skip it: "),t.reasons.join("; ")));
     else if(!t.status) side.append(el("div",{cls:"how"},el("b",{},"Place it in the "+(DATA.broker==="groww"?"Groww":"broker's")+" app"),el("ol",{},
       el("li",{},t.side+" "+(t.qty??"")+" "+t.symbol.replace(/\.(NS|BO)$/,"")+", Intraday, "+(t.type==="limit"?"limit "+P(t.entry):"market")),

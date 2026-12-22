@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-354%20offline-2fbf71?style=for-the-badge" alt="354 offline tests">
+  <img src="https://img.shields.io/badge/tests-366%20offline-2fbf71?style=for-the-badge" alt="366 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -146,6 +146,26 @@ order, use them. A trade the risk check blocks says **SKIP IT** and why.
 | | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
 | | `/trader-analyst` | Earnings Analyst | quarterly results in Rs crore, India's April to March year, NSE / BSE links |
 | | `/trader-pelosi` | Big Money Tracker | NSE bulk and block deals: who bought or sold big today |
+
+## Real money, real rules
+
+Four things a paper plan gets wrong, and what the tools do about them in India mode:
+
+| | what | where |
+| --- | --- | --- |
+| **Charges** | Every rupee of risk includes Groww's intraday charges: brokerage (0.1 % or Rs 20 an order, whichever is lower), STT 0.025 % on the sell, the NSE transaction charge, SEBI fee, stamp duty and GST. Sizing keeps the loss at the stop, charges included, inside your max loss; the sheet shows the reward after charges; the Time Machine shows the average R after them. | `/trader-budget`, `/trader-risk`, `/trader-timemachine`, the sheet |
+| **Tick sizes** | Stops and targets land on the NSE price grid: 1 paisa under Rs 250, 5 paise to Rs 1,000, 10 paise to Rs 5,000, and up. | `/trader-exit` |
+| **Trailing stop** | Once a trade works, it tells you when to move the stop-loss in the app: hold under 1R, breakeven at 1R, trail by 1.5 x ATR from 2R, tighter from 3R. Measured on 5-minute closes, and it only ever moves up. | `exit.py trail`, the dashboard |
+| **Daily trend** | Each opening-range breakout is marked with, against or mixed against the daily trend (price vs its 20- and 50-day averages). A breakout against the daily trend is the weaker trade. | `scan.py orb` |
+
+```bash
+python3 trader-exit/exit.py trail           # where your stop-loss belongs now
+```
+
+The charges matter more than they look. On a Rs 11,000 order with a Rs 7.40 stop, one round trip
+costs about Rs 31: almost half of what the stop risks. Small orders with tight stops pay the most,
+so a wider stop on fewer shares (same rupee risk) or a bigger target keeps more of each win. The
+rates are in `trader-budget/size.py`; Groww can change them, and the contract note is the final word.
 
 ## The Time Machine
 

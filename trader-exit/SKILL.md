@@ -10,8 +10,10 @@ description: >-
   spread, and says why. Writes trader/plan.json for the Time Machine, the
   Budget Manager and Price Alerts. Long side only. Use when the user says
   "where's my stop", "set my stop and target", "plan the exit", "when do I get
-  out", "stop loss", "what's my R", "risk reward", or right after
-  /trader-entry triggers, before /trader-timemachine.
+  out", "stop loss", "what's my R", "risk reward", "trail my stop", "move my
+  stop to breakeven", "lock in my gains", or right after /trader-entry triggers,
+  before /trader-timemachine. In India mode it also rounds to NSE tick sizes
+  and trails the stop of an open trade (exit.py trail).
 argument-hint: "[--stop or-mid|or-low|price:X|pct:X|atr:K] [--target 2R|1R|price:X]"
 ---
 
@@ -124,6 +126,18 @@ make a plan pass, and never calls a stop a guarantee.
 
 In India mode the default `flat_by` is 15:15 IST, before the brokers' intraday (MIS) auto
 square-off around 3:20 PM. Prices print in rupees. Everything else is the same plan.
+
+- **Tick sizes.** The stop and the target are rounded down onto the NSE price grid: Rs 0.01 under
+  Rs 250, 0.05 to Rs 1,000, 0.10 to Rs 5,000, 0.50 to Rs 10,000, 1 to Rs 20,000, 5 above. The
+  stop's detail says when it was rounded.
+- **Trailing stop.** Once the trade is placed, run `exit.py trail` (live, or `--offline CHART`
+  `--now ...`). On 5-minute closes: under 1R keep the planned stop; at 1R move it to breakeven
+  (the entry plus the charges a share from `trader/orders.json`, on the tick grid); from 2R trail
+  1.5 x ATR(14) under the highest close; from 3R also under the lowest low of the last three
+  bars. It never moves the stop down. It prints "MOVE THE STOP: in the Groww app, modify your
+  stop-loss from X to Y" or "Keep the stop-loss at X", and says when the target was already
+  reached. `--write` saves the new stop as `trail_stop` in the plan; `--current X` if you moved it
+  yourself. Tell the user to modify the stop-loss in the app: nothing is sent.
 
 ## Safety
 

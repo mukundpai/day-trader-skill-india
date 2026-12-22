@@ -163,6 +163,16 @@ a trade, Rs 1,000 a day (two losing trades end the day), Rs 12,000 an order, who
 `_usd` names still work). Amounts
 print as rupees in Indian digit grouping (Rs 1,00,000).
 
+**Charges.** `"charges": "groww"` (the India default) counts Groww's intraday charges in every
+trade: brokerage 0.1 % of each order capped at Rs 20, STT 0.025 % on the sell, NSE transaction
+charge 0.00297 % both sides, SEBI fee 0.0001 %, stamp duty 0.003 % on the buy, GST 18 % on
+brokerage + transaction + SEBI. The max-loss limit sizes so that the loss at the stop plus the
+round-trip charges stays within `max_loss_per_trade_inr`; the report prints the charges item by
+item, the loss and the reward after charges, and the order's plan carries `charges_at_stop`,
+`charges_at_target` and `reward_net` (its `max_loss` includes the charges). Override a rate with
+`"charges": {"brokerage_pct": 0.05}`, or `"charges": "none"` to leave them out. Say plainly that
+the contract note is the final word.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

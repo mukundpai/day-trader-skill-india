@@ -205,6 +205,11 @@ them (`RELIANCE.NS`, `BAJAJ-AUTO.NS`, `M&M.NS`; BSE: `500325.BO`). Always add `.
 - The daily volume floor is 100,000 shares (several Nifty 50 names trade under a million a
   day); new entries stop at 14:45.
 - It scans stocks only: it does not trade the Nifty or Bank Nifty index, futures or options.
+- **Daily trend.** `orb` checks each hit against the daily chart (3 months of daily closes, one
+  extra spark request for every 20 hits): "with the daily trend" when the price is above its
+  20-day average and the 20-day is above the 50-day, "AGAINST" when it is under both and they
+  fall, "mixed" otherwise. The watchlist carries `daily_trend`. Prefer breakouts with the daily
+  trend and say so; `--no-trend` skips it.
 
 ## Safety
 

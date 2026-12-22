@@ -48,7 +48,7 @@ import sys
 import time
 import urllib.error
 import urllib.request
-from decimal import Decimal, InvalidOperation, ROUND_FLOOR, ROUND_HALF_UP
+from decimal import Decimal, InvalidOperation, ROUND_CEILING, ROUND_FLOOR, ROUND_HALF_UP
 
 UA = "Mozilla/5.0 (compatible; day-trader-skill/2.0; +https://github.com/Jakeschincariol/day-trader-skill)"
 BACKOFF = 5.0
@@ -146,6 +146,28 @@ if INDIA:
 
 class PlanError(Exception):
     pass
+
+
+# NSE tick sizes for the cash market (the April 2025 table, still in force in Dec 2026): an order
+# price must be a whole number of ticks. Below Rs 250 the tick is 1 paisa, then 5 paise to Rs 1,000,
+# 10 paise to Rs 5,000, 50 paise to Rs 10,000, Re 1 to Rs 20,000, Rs 5 above.
+NSE_TICKS = ((250, "0.01"), (1000, "0.05"), (5000, "0.10"), (10000, "0.50"), (20000, "1"))
+
+
+def nse_tick(price):
+    p = Decimal(str(price))
+    for upto, tick in NSE_TICKS:
+        if (p < upto) if upto == 250 else (p <= upto):
+            return Decimal(tick)
+    return Decimal("5")
+
+
+def to_tick(price, down=True):
+    """A price on the NSE's tick grid: down (a long's stop, a long's target) or up."""
+    p = Decimal(str(price))
+    t = nse_tick(p)
+    n = (p / t).to_integral_value(rounding=ROUND_FLOOR if down else ROUND_CEILING)
+    return (n * t).quantize(CENT)
 
 
 # ---------------------------------------------------------------- time
@@ -356,8 +378,11 @@ def compute(entry, stop_rule, stop_param, target_rule, target_param, or_high=Non
     else:
         raise PlanError("unknown stop rule %r" % stop_rule)
     stop = floor_cents(raw)
+    if INDIA:
+        stop = to_tick(stop, down=True)
     if stop != D(raw):
-        detail = (detail + ", rounded down" if detail else "$%s rounded down" % num(raw))
+        rounded = ("rounded down to the %s tick" % money(nse_tick(stop))) if INDIA else "rounded down"
+        detail = (detail + ", " + rounded if detail else "$%s %s" % (num(raw), rounded))
     if stop >= e:
         raise PlanError("the stop %s (%s) is at or above the entry %s: a long's stop goes under the entry"
                         % (money(stop), label, money(e)))
@@ -375,6 +400,8 @@ def compute(entry, stop_rule, stop_param, target_rule, target_param, or_high=Non
     else:
         target = cents(target_param)
         t_label = None
+    if INDIA:
+        target = to_tick(target, down=True)  # a sell limit on the grid, the side that fills first
     if target <= e:
         raise PlanError("the target %s is at or below the entry %s: a long's target goes above it"
                         % (money(target), money(e)))
@@ -744,6 +771,127 @@ def cmd_show(a):
     return 0
 
 
+# ---------------------------------------------------------------- trail: move the stop up as it works
+# One rule, in steps of R (R = entry minus the planned stop), measured on 5-minute CLOSES so a
+# single wick does not move anything:
+#   under 1R   keep the planned stop: moving it early gets you shaken out on noise
+#   1R         stop to breakeven: the entry (plus the charges a share in India), the trade can no
+#              longer lose money
+#   2R         trail: the highest close since the entry minus 1.5 x ATR(14), never under breakeven
+#   3R         tighter: also under the lowest low of the last three bars
+# A trailing stop only ever moves up. Out by flat-by either way.
+
+TRAIL_ATR_K = Decimal("1.5")
+
+
+def trail_stop(plan, bars, current=None, cost_per_share=Decimal("0")):
+    """plan: entry, stop, target, entry_bar; bars: the session's closed bars, oldest first.
+    Returns the advice as a dict (pure: no files, no network)."""
+    e, planned = D(plan["entry"], "the plan's entry"), D(plan["stop"], "the plan's stop")
+    r = e - planned
+    if r <= 0:
+        raise PlanError("the plan's stop is not under its entry")
+    cur = D(current, "--current") if current is not None else D(plan.get("trail_stop") or planned)
+    after = bars[int(plan.get("entry_bar") or -1) + 1:] if plan.get("entry_bar") is not None else bars
+    if not after:
+        return {"stage": "waiting", "r_now": None, "best_close": None, "stop": cur, "move": False, "hit": False,
+                "why": "no closed bar after the entry yet"}
+    best = D(round(max(b["c"] for b in after), 4))
+    last = D(round(after[-1]["c"], 4))
+    hit = any(D(round(b["l"], 4)) <= cur for b in after[-1:])
+    r_best = (best - e) / r
+    breakeven = e + cost_per_share
+    if INDIA:
+        breakeven = to_tick(breakeven, down=False)
+    else:
+        breakeven = breakeven.quantize(CENT, rounding=ROUND_CEILING)
+    new, stage, why = cur, "hold", "under 1R so far: keep the planned stop"
+    if r_best >= 1:
+        stage, new = "breakeven", max(cur, breakeven)
+        why = "up 1R (best close %s): stop to breakeven %s" % (num(best), num(breakeven))
+    if r_best >= 2:
+        a, n = atr_of(bars)
+        trail = best - TRAIL_ATR_K * D(round(a, 6))
+        stage = "trail"
+        why = "up %sR: highest close %s minus 1.5 x ATR(%d) %s" % (
+            ratio(r_best), num(best), n, num(D(round(a, 4))))
+        new = max(new, trail)
+    if r_best >= 3:
+        swing = D(round(min(b["l"] for b in after[-3:]), 4))
+        if swing > new:
+            new, stage = swing, "tight"
+            why = "up %sR: under the lowest low of the last three bars %s" % (ratio(r_best), num(swing))
+    new = to_tick(new, down=True) if INDIA else floor_cents(new)
+    new = max(new, cur)
+    tgt = D(plan["target"]) if plan.get("target") is not None else None
+    reached = tgt is not None and any(D(round(b["h"], 4)) >= tgt for b in after)
+    return {"target_reached": reached, "stage": stage, "r_now": ((last - e) / r).quantize(CENT), "r_best": r_best.quantize(CENT),
+            "best_close": best, "last": last, "stop": new, "was": cur, "move": new > cur, "hit": hit,
+            "locked": ((new - e)).quantize(CENT), "why": why}
+
+
+def charges_a_share(sym, path):
+    """The round-trip charges a share trader-budget worked out for this symbol, or 0."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+    except (OSError, ValueError):
+        return Decimal("0")
+    for o in (doc.get("orders") if isinstance(doc, dict) else None) or []:
+        p = o.get("plan") or {}
+        if str(o.get("symbol", "")).upper() == sym.upper() and p.get("charges_at_stop") and o.get("qty"):
+            return (D(p["charges_at_stop"]) / D(o["qty"])).quantize(Decimal("0.0001"))
+    return Decimal("0")
+
+
+def cmd_trail(a):
+    plan = read_json(a.plan, "plan (make one with exit.py plan --write)")
+    for k in ("symbol", "date", "entry", "stop"):
+        if plan.get(k) is None:
+            raise PlanError("%s is missing %r" % (a.plan, k))
+    day = datetime.date.fromisoformat(plan["date"])
+    now = parse_now(a.now)
+    chart = load_chart(plan["symbol"], plan.get("interval") or "5m", day, a.offline)
+    bars = session_bars(chart, day, plan.get("interval") or "5m", now_utc=now)
+    cost = D(a.charges) if a.charges is not None else charges_a_share(plan["symbol"], a.orders)
+    t = trail_stop(plan, bars, a.current, cost)
+    if a.json:
+        print(json.dumps({k: (float(v) if isinstance(v, Decimal) else v) for k, v in t.items()}, indent=2))
+    else:
+        sym = plan["symbol"].upper()
+        if t["stage"] == "waiting":
+            print("%s: %s. Stop stays at %s." % (sym, t["why"], money(t["stop"])))
+        else:
+            print("%s: entry %s, last close %s (%sR), best close %s (%sR)." % (
+                sym, money(D(plan["entry"])), money(t["last"]), num(t["r_now"]), money(t["best_close"]),
+                num(t["r_best"])))
+            print("Rule: " + t["why"] + ".")
+            if t["target_reached"]:
+                print("The price reached your target %s: if the target order was in, you are already out "
+                      "with the profit. Trail only what is still open." % money(D(plan["target"])))
+            if t["hit"]:
+                print("The last bar traded at or under your stop %s: if your stop-loss order was in, you are "
+                      "out. Check the Groww app." % money(t["was"]))
+            elif t["move"]:
+                locked = t["locked"]
+                print("MOVE THE STOP: in the Groww app, modify your stop-loss from %s to %s. %s" % (
+                    money(t["was"]), money(t["stop"]),
+                    ("That locks in %s a share." % money(locked)) if locked > 0 else
+                    "That is breakeven: this trade can no longer lose money." if locked == 0 else
+                    "That cuts the risk to %s a share." % money(-locked)))
+            else:
+                print("Keep the stop-loss at %s." % money(t["stop"]))
+            print("A trailing stop only moves up. Out by %s either way." % (plan.get("flat_by") or DEFAULTS["flat_by"]))
+    if a.write and t["move"] and not t["hit"]:
+        plan["trail_stop"] = float(t["stop"])
+        plan["trail_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with open(a.plan, "w", encoding="utf-8") as fh:
+            json.dump(plan, fh, indent=2)
+            fh.write("\n")
+        print("Saved the new stop to %s (trail_stop). Move the stop alert too: alerts.py add --from-plan." % a.plan)
+    return 0
+
+
 def _main(argv=None):
     ap = argparse.ArgumentParser(description="Exit Planner (trader-exit): the stop and target before the entry.")
     sub = ap.add_subparsers(dest="cmd")
@@ -773,12 +921,21 @@ def _main(argv=None):
     p.add_argument("--plan", default="trader/plan.json")
     p.add_argument("--now")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("trail", help="move the stop up as the trade works (breakeven at 1R, trail from 2R)")
+    p.add_argument("--plan", default="trader/plan.json")
+    p.add_argument("--current", type=float, help="your stop now, if you already moved it")
+    p.add_argument("--charges", type=float, help="charges a share, added to breakeven (default: the plan's)")
+    p.add_argument("--orders", default="trader/orders.json", help="where trader-budget left the charges")
+    p.add_argument("--offline", metavar="PATH", help="saved Yahoo chart JSON instead of the network")
+    p.add_argument("--now")
+    p.add_argument("--write", action="store_true", help="save the new stop into the plan")
+    p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)
     if not a.cmd:
         ap.print_help()
         return 1
     try:
-        return {"plan": cmd_plan, "show": cmd_show}[a.cmd](a)
+        return {"plan": cmd_plan, "show": cmd_show, "trail": cmd_trail}[a.cmd](a)
     except PlanError as e:
         print("exit.py: %s" % e, file=sys.stderr)
         return 1

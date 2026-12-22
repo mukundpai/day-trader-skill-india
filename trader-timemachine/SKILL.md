@@ -162,6 +162,11 @@ In India mode a full session is 75 five-minute bars, 9:15 to 15:30 IST, and the 
 the plan's `flat_by` (15:15) unless you pass `--until`. Yahoo has the same 60 days of 5-minute
 bars for NSE symbols (`RELIANCE.NS`).
 
+After the odds it prints the cost of one round trip on Groww in R, for the size trader-budget
+would most likely pick (your `max_order_inr` and `max_loss_per_trade_inr`), and the average R
+after charges, for the replays and for the history. When the charges turn a positive average R
+negative, say so plainly: the trade has no edge after costs.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.
