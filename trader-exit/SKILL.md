@@ -13,7 +13,9 @@ description: >-
   out", "stop loss", "what's my R", "risk reward", "trail my stop", "move my
   stop to breakeven", "lock in my gains", or right after /trader-entry triggers,
   before /trader-timemachine. In India mode it also rounds to NSE tick sizes
-  and trails the stop of an open trade (exit.py trail).
+  and trails the stop of an open trade (exit.py trail), and plans delivery
+  trades held for days on daily bars: "plan a swing", "delivery trade",
+  "hold for a few days" (exit.py swing).
 argument-hint: "[--stop or-mid|or-low|price:X|pct:X|atr:K] [--target 2R|1R|price:X]"
 ---
 
@@ -138,6 +140,18 @@ square-off around 3:20 PM. Prices print in rupees. Everything else is the same p
   stop-loss from X to Y" or "Keep the stop-loss at X", and says when the target was already
   reached. `--write` saves the new stop as `trail_stop` in the plan; `--current X` if you moved it
   yourself. Tell the user to modify the stop-loss in the app: nothing is sent.
+- **Delivery (swing) plans.** For a trade held for days, `exit.py swing SYMBOL` plans on daily
+  bars: entry at the latest price (or `--entry`), stop one tick under the lowest low of the last
+  10 completed sessions (or `--stop atr:K`, `pct:X`, `price:X`), target 2R, and a sell-by day
+  `--hold-days` (10) trading days ahead. It reports the daily trend (price vs the 20- and 50-day
+  averages), warns on a stop wider than 8 % or a downtrend, and writes `"product": "delivery"`
+  with no flat-by. Say plainly that it is held overnight and a gap can open past the stop. Then
+  trader-budget, trader-risk and the sheet handle it as a delivery trade; `holdings.py` tracks it.
+
+  ```bash
+  python3 "${CLAUDE_SKILL_DIR}/exit.py" swing HINDPETRO.NS --write
+  python3 "${CLAUDE_SKILL_DIR}/exit.py" swing TITAN.NS --stop atr:2 --hold-days 15 --write
+  ```
 
 ## Safety
 

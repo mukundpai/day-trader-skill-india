@@ -167,6 +167,13 @@ In India mode the ticker check accepts NSE and BSE symbols (`RELIANCE.NS`, `BAJA
 trading days, and the default limits are in rupees (see trader-budget). The US check allowed
 only tickers up to 5 letters, which would have blocked RELIANCE on its own.
 
+A **delivery** order (its plan says `"product": "delivery"`, from `exit.py swing`) is checked
+differently: Groww's delivery charges count in the loss at the stop; the window is market hours
+(09:15 to 15:25), not the intraday 09:30 to 14:45; it does not count toward the day's trades or
+daily loss; instead `max_open_deliveries` (3) caps how many holdings are open at once (from
+`trader/holdings.json`); `delivery_max_loss_per_trade_inr` overrides the per-trade limit if set.
+Every delivery order carries the warning that a gap down overnight can open past the stop.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

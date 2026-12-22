@@ -231,8 +231,19 @@ def manual_lines(order, broker):
     base = sym.rsplit(".", 1)[0] if sym.endswith((".NS", ".BO")) else sym
     typ = str(order.get("type", "market")).lower()
     how = "limit %s" % _p(order["limit_price"]) if typ == "limit" and order.get("limit_price") else "market"
-    out = ["  BY HAND, nothing is sent: in the %s app, %s %s %s, intraday, %s." % (app, side, q, base, how)]
     stop, target = order.get("stop_loss_stop_price"), order.get("take_profit_limit_price")
+    plan = order.get("plan") or {}
+    if plan.get("product") == "delivery":
+        out = ["  BY HAND, nothing is sent: in the %s app, %s %s %s, Delivery, %s." % (app, side, q, base, how)]
+        if stop is not None:
+            out.append("  Once it fills: set a GTT stop-loss to sell %s at %s%s." % (
+                q, _p(stop), (" and a GTT target at %s" % _p(target)) if target is not None else ""))
+            out.append("  (A GTT stays for days; a plain stop-loss order ends at the close and must be placed")
+            out.append("  again each morning. Groww may ask you to authorise the sell with CDSL TPIN.)")
+        out.append("  Once it fills, record it: holdings.py add %s --price FILL. Sell by %s if neither has hit." % (
+            sym, plan.get("hold_until") or "the plan's sell-by day"))
+        return out
+    out = ["  BY HAND, nothing is sent: in the %s app, %s %s %s, intraday, %s." % (app, side, q, base, how)]
     if stop is not None or target is not None:
         out.append("  Once it fills, set the exit: %s%s%s." % (
             "stop-loss %s" % _p(stop) if stop is not None else "",
@@ -259,7 +270,8 @@ def daily_sheet(orders, cfg, risk, state, today):
     per_trade = _lim(cfg, "max_loss_per_trade")
     per_day = _lim(cfg, "max_daily_loss")
     max_trades = cfg.get("max_trades_per_day")
-    taken = [r for r in _today_records(state, today) if r.get("kind", "entry") == "entry"]
+    taken = [r for r in _today_records(state, today) if r.get("kind", "entry") == "entry"
+             and r.get("product") != "delivery"]   # delivery trades have their own section below
     used = sum(_f(r.get("max_loss")) or 0 for r in taken)
     broker = str(cfg.get("broker", DEFAULT_BROKER)).lower()
     app = MANUAL_BROKERS.get(broker, broker.title() if broker else "your broker")
@@ -287,8 +299,10 @@ def daily_sheet(orders, cfg, risk, state, today):
             _f(o.get("take_profit_limit_price")) or _f(plan.get("target"))
         loss, _ = max_loss(o)
         verdict = (rv or {}).get("verdict") or "not checked"
-        out.append("%d. %s %s %s  [risk check: %s]" % (i, side, _str_num(o.get("qty")),
-                                                       str(o.get("symbol", "?")).upper(), verdict))
+        out.append("%d. %s %s %s%s  [risk check: %s]" % (
+            i, side, _str_num(o.get("qty")), str(o.get("symbol", "?")).upper(),
+            ("  DELIVERY, hold to %s" % plan.get("hold_until")) if plan.get("product") == "delivery" else "",
+            verdict))
         typ = str(o.get("type", "market")).lower()
         out.append("   entry      %s" % ("limit %s" % _p(entry) if typ == "limit" and entry
                                          else "market (about %s)" % _p(entry) if entry else "market"))
@@ -326,9 +340,27 @@ def daily_sheet(orders, cfg, risk, state, today):
     out.append("If every trade on this sheet is taken: %s of capital, %s at risk if every stop is hit%s."
                % (_money(round(total_cap, 2)), _money(round(total_risk, 2)),
                   " (today's loss limit is %s)" % _money(per_day) if per_day else ""))
-    out.append("After a fill, tell Claude the price so it is logged (ticket.py fill). Close everything "
-               "by %s. Not financial advice." % cfg.get("flat_by", FLAT_BY))
+    out.extend(holdings_lines(cfg))
+    out.append("After a fill, tell Claude the price so it is logged (ticket.py fill). Close every intraday "
+               "trade by %s. Not financial advice." % cfg.get("flat_by", FLAT_BY))
     return "\n".join(out)
+
+
+def holdings_lines(cfg, path=os.path.join("trader", "holdings.json")):
+    """The open delivery (CNC) holdings, from trader-broker/holdings.py, for the sheet."""
+    doc = read_json(path, "holdings", required=False) or {}
+    held = [h for h in doc.get("open", []) if isinstance(h, dict)]
+    if not held:
+        return []
+    out = ["", "Delivery holdings (%d open%s)" % (len(held), (", limit %s" % cfg["max_open_deliveries"])
+                                                  if cfg.get("max_open_deliveries") else "")]
+    for h in held:
+        act = (h.get("last_check") or {}).get("action") or "run holdings.py check"
+        out.append("  %s %s @ %s | stop %s | target %s | sell by %s | %s" % (
+            _str_num(h.get("qty")), str(h.get("symbol", "?")).upper(), _p(h.get("price")), _p(h.get("stop")),
+            _p(h.get("target")) if h.get("target") else "-", h.get("hold_until") or "-", act))
+    out.append("")
+    return out
 
 
 def cmd_sheet(a):
@@ -767,6 +799,8 @@ def cmd_approve(a):
            "qty": order.get("qty"), "kind": kind_of(order, rv), "max_loss": loss, "stop": stop,
            "plain": plain(order), "status": "approved", "reply": a.reply,
            "paper": bool(cfg.get("paper", True)), "broker": cfg.get("broker", DEFAULT_BROKER)}
+    if (order.get("plan") or {}).get("product") == "delivery":
+        rec["product"] = "delivery"
     state.setdefault("orders", []).append(rec)
     write_json(a.state, state)
     print("Recorded your yes for order %d: %s." % (a.index, plain(order)))
@@ -822,7 +856,7 @@ def cmd_result(a):
         raise TicketError("order %d has no yes recorded today; a result can only follow an approval" % a.index)
     new = {"at": ny_iso(now), "date": today, "index": a.index, "fingerprint": fp, "symbol": rec["symbol"],
            "side": rec["side"], "plain": rec["plain"], "status": a.status}
-    for k in ("qty", "kind", "max_loss", "stop"):
+    for k in ("qty", "kind", "max_loss", "stop", "product"):
         if rec.get(k) is not None:
             new[k] = rec[k]
     if a.broker_id:

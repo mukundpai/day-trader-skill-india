@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-366%20offline-2fbf71?style=for-the-badge" alt="366 offline tests">
+  <img src="https://img.shields.io/badge/tests-374%20offline-2fbf71?style=for-the-badge" alt="374 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -67,7 +67,7 @@ Your whole trading day on one live screen: where the NSE clock is and what to do
 steps of a trade (done ones go green, the next one pulses), each trade to place by hand on a
 live candle chart with its opening range, stop-loss, entry and target lines, the rupees at
 risk and the reward, the Time Machine's odds, your capital and today's loss limit as meters, the
-scanner's watchlist, your alerts and today's log.
+scanner's watchlist, your delivery holdings, your alerts and today's log.
 
 <p align="center"><img src=".github/assets/dashboard.png" alt="The dashboard: the NSE day timeline with a now marker, the eight-step roadmap, a RELIANCE.NS candle chart with its opening range, stop-loss, entry and target lines and the live price, the Time Machine odds bar, and the capital meters" width="100%"></p>
 
@@ -184,6 +184,10 @@ quotes to Claude; everything in the Groww app you do yourself. Nothing here ever
 - After 14:45: no new trades.
 - Any day you feel the urge to win it back: stop.
 
+**Holding for days instead?** See [Delivery trades](#delivery-trades-hold-for-days): plan it with
+`exit.py swing`, buy it as Delivery with a GTT stop-loss, and check it each evening with
+`holdings.py check`.
+
 **After the close**
 
 20. Look at the sheet: what you planned, what you did, what it cost after charges. Keep a simple
@@ -200,6 +204,7 @@ quotes to Claude; everything in the Groww app you do yourself. Nothing here ever
 | 9:30 to 14:45 | new entries allowed; the first close above the range is the trigger | `/trader-entry`, `/trader-risk` |
 | 14:45 to 15:15 | no new entries, manage what is open | `/trader-alerts` |
 | 15:15 | flat by: every day trade closes, before the brokers' MIS auto square-off | `/trader-alerts`, `/trader-broker` |
+| after 15:30 | delivery holdings: stop, target, sell-by day, move the stop | `holdings.py check` |
 
 ## One trade, eight skills
 
@@ -218,6 +223,42 @@ quotes to Claude; everything in the Groww app you do yourself. Nothing here ever
 | | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
 | | `/trader-analyst` | Earnings Analyst | quarterly results in Rs crore, India's April to March year, NSE / BSE links |
 | | `/trader-pelosi` | Big Money Tracker | NSE bulk and block deals: who bought or sold big today |
+
+## Delivery trades (hold for days)
+
+Not every trade has to close by 3:15. A **delivery** (CNC) trade is bought one day and sold on a
+later one: a swing on the daily chart, with a wider stop, a bigger move to aim for and fewer, calmer
+decisions. Same rules as intraday: planned before you buy, sized to your max loss, checked, and
+placed by hand.
+
+| step | say to Claude | what happens |
+| --- | --- | --- |
+| pick | "scan the Nifty 50" | daily setups, each marked with or against the daily trend: prefer **with** |
+| plan | "plan a delivery trade on HINDPETRO.NS" | `exit.py swing`: stop one tick under the 10-day low, target 2R, sell by 10 trading days later |
+| size and check | "size it and check it" | Groww's delivery charges in the risk, at most 3 holdings open, a gap warning |
+| buy | "show today's sheet" | **DELIVERY, hold to DATE**: buy as a Delivery order, then set a **GTT** stop-loss and target |
+| record | "I bought 28 at 391.50" | `holdings.py add`: it joins your holdings |
+| every evening | "check my holdings" | **HOLD**, **MOVE THE STOP** (breakeven at 1R, then trailing), **STOP HIT** / **TARGET HIT**, or **SELL TODAY** on the sell-by day |
+| sell | "I sold HINDPETRO at 410.80" | `holdings.py close`: days held, the result before and after charges |
+
+```bash
+python3 trader-exit/exit.py swing HINDPETRO.NS --write   # the plan on daily bars
+python3 trader-broker/holdings.py check                  # once a day, after the close
+```
+
+What is different from intraday:
+
+- **Charges.** Delivery pays STT of 0.1 % on the buy and on the sell (four times intraday's), stamp
+  duty of 0.015 % on the buy and about Rs 20 + GST in depository charges on every sell. A Rs 11,000
+  round trip costs about Rs 75: aim for moves big enough to carry that, which is why the target is 2R.
+- **Overnight gaps.** The stock can open below your stop the next morning, and the loss can be
+  bigger than planned. A GTT stop-loss sells at the next price it can, not at your price.
+- **Capital stays tied up.** Money in a holding is not available for intraday trades until you
+  sell. `max_open_deliveries` (3) keeps it from piling up.
+- **Your limits.** Delivery trades do not use the intraday trade count or daily loss limit; set
+  `delivery_max_loss_per_trade_inr` if you want a different limit per delivery trade.
+- **Taxes.** Delivery profit is a short-term capital gain if held under a year, not speculative
+  income like intraday. Not tax advice.
 
 ## Real money, real rules
 
@@ -552,7 +593,8 @@ trader-timemachine/ SKILL.md, timemachine.py
 trader-risk/        SKILL.md, check.py
 trader-budget/      SKILL.md, size.py, config.example.json, config.india.example.json,
                     targets.example.json
-trader-broker/      SKILL.md, ticket.py, dashboard.py, claude_desktop_config.example.json
+trader-broker/      SKILL.md, ticket.py, dashboard.py, holdings.py (delivery trades),
+                    claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py, deals.py (India: NSE bulk and block deals)

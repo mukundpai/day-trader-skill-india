@@ -86,7 +86,8 @@ DEFAULTS = {
 }
 EPS = 1e-9
 FRESH_MINUTES = 15
-SETUP_WORDS = {"orb": "opening-range breakout", "flag": "flag", "bounce": "oversold bounce"}
+SETUP_WORDS = {"orb": "opening-range breakout", "flag": "flag", "bounce": "oversold bounce",
+               "swing": "swing (delivery)"}
 
 
 # ---------------------------------------------------------------- market: US (default) or India
@@ -131,6 +132,12 @@ if INDIA:
 CHARGE_TABLES = {
     "groww": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
               "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
+    # Delivery (CNC), held overnight: STT 0.1 % on the buy AND the sell, stamp duty 0.015 % on the
+    # buy, and a depository (DP) charge on each sell of about Rs 20 a stock a day (Groww Rs 16.50 +
+    # CDSL Rs 3.50), with GST on it. Brokerage as intraday.
+    "groww_delivery": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_buy_pct": 0.1, "stt_sell_pct": 0.1,
+                       "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0,
+                       "dp_sell": 20.0},
 }
 
 
@@ -360,11 +367,13 @@ def money(x):
 
 # ---------------------------------------------------------------- charges (India)
 
-def charge_rates(cfg):
+def charge_rates(cfg, product="intraday"):
     """The charge table the config asks for, or None (no charges counted)."""
     if not INDIA:
         return None
     want = (cfg or {}).get("charges", DEFAULTS.get("charges"))
+    if product == "delivery" and want not in (None, False, "none", "off", ""):
+        want = (cfg or {}).get("delivery_charges", "groww_delivery")
     if want in (None, False, "none", "off", ""):
         return None
     if isinstance(want, dict):
@@ -392,9 +401,13 @@ def round_trip_charges(qty, buy, sell, rates):
     sebi = (bv + sv) * rates["sebi_pct"] / 100.0
     stamp = bv * rates["stamp_buy_pct"] / 100.0
     gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
-    out = {"brokerage": brokerage, "stt": stt, "exchange": exchange, "sebi": sebi, "stamp": stamp, "gst": gst}
+    stt += bv * rates.get("stt_buy_pct", 0.0) / 100.0
+    dp = rates.get("dp_sell", 0.0)
+    gst += dp * rates["gst_pct"] / 100.0
+    out = {"brokerage": brokerage, "stt": stt, "exchange": exchange, "sebi": sebi, "stamp": stamp, "gst": gst,
+           "dp": dp}
     out = {k: round(v, 2) for k, v in out.items()}
-    out["total"] = round(brokerage + stt + exchange + sebi + stamp + gst, 2)
+    out["total"] = round(brokerage + stt + exchange + sebi + stamp + gst + dp, 2)
     return out
 
 
@@ -471,8 +484,11 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
     available = max(round(available, 2), 0.0)
 
     limits = []
-    rates = charge_rates(c)
+    product = "delivery" if plan.get("product") == "delivery" else "intraday"
+    rates = charge_rates(c, product)
     max_loss = _f(c.get("max_loss_per_trade_usd"))
+    if product == "delivery" and _f(c.get("delivery_max_loss_per_trade_usd")):
+        max_loss = _f(c["delivery_max_loss_per_trade_usd"])
     if max_loss and rates:
         limits.append({"name": "max loss", "usd": max_loss, "per": risk,
                        "shares": shares_within_loss(max_loss, ref, stop, rates),
@@ -529,7 +545,8 @@ def size_trade(plan, cfg, budget=None, limit=None, price=None, cash=None, today=
         "max_loss_per_trade_usd": max_loss, "limits": limits, "qty": qty, "bound_by": bound[0],
         "cost": cost, "max_loss": loss, "max_loss_gross": loss_gross, "charges": rates is not None,
         "charges_at_stop": at_stop, "charges_at_target": at_target, "reward": reward_gross,
-        "reward_net": reward_net, "flat_by": plan.get("flat_by") or c.get("flat_by"),
+        "reward_net": reward_net, "product": product, "hold_until": plan.get("hold_until"),
+        "flat_by": None if product == "delivery" else (plan.get("flat_by") or c.get("flat_by")),
         "order_type": "limit" if limit is not None else "market", "refusal": refusal,
     }
 
@@ -559,6 +576,8 @@ def bracket_order(s):
                  "risk_per_share": s["risk_per_share"], "max_loss": s["max_loss"], "setup": s["setup"],
                  "entry_time": s["entry_time"], "flat_by": s["flat_by"]},
     })
+    if s.get("product") == "delivery":
+        o["plan"].update({"product": "delivery", "hold_until": s["hold_until"]})
     if s.get("charges"):
         o["plan"].update({"charges_at_stop": s["charges_at_stop"]["total"],
                           "charges_at_target": s["charges_at_target"]["total"], "reward_net": s["reward_net"]})
@@ -595,10 +614,12 @@ def plan_report(s, order, notes=()):
                     _price(s["risk_per_share"]), money(s["max_loss_gross"])))
     if s.get("charges"):
         cs, ct = s["charges_at_stop"], s["charges_at_target"]
-        lines.append("Charges for the round trip: %s if the stop hits (brokerage %s | STT %s | exchange %s | "
-                     "stamp %s | GST %s | SEBI %s), %s at the target."
-                     % (money(cs["total"]), money(cs["brokerage"]), money(cs["stt"]), money(cs["exchange"]),
-                        money(cs["stamp"]), money(cs["gst"]), money(cs["sebi"]), money(ct["total"])))
+        lines.append("Charges for the round trip%s: %s if the stop hits (brokerage %s | STT %s | exchange %s | "
+                     "stamp %s | GST %s | SEBI %s%s), %s at the target."
+                     % (" (delivery)" if s.get("product") == "delivery" else "",
+                        money(cs["total"]), money(cs["brokerage"]), money(cs["stt"]), money(cs["exchange"]),
+                        money(cs["stamp"]), money(cs["gst"]), money(cs["sebi"]),
+                        (" | DP %s" % money(cs["dp"])) if cs.get("dp") else "", money(ct["total"])))
         net_rr = s["reward_net"] / s["max_loss"] if s["max_loss"] else 0
         lines.append("After charges: lose %s at the stop | make %s at the target | reward:risk %.2f."
                      % (money(s["max_loss"]), money(s["reward_net"]), net_rr))
@@ -606,10 +627,14 @@ def plan_report(s, order, notes=()):
     lines.append("")
     lines.append("Proposed bracket order (%s, nothing has been placed):" % ORDER_SHAPE)
     how = "limit %s" % order["limit_price"] if order["type"] == "limit" else "market"
-    lines.append("  buy %s %s, %s, day, take-profit %s, stop-loss %s"
-                 % (order["qty"], order["symbol"], how, order["take_profit_limit_price"],
-                    order["stop_loss_stop_price"]))
-    if s["flat_by"]:
+    lines.append("  buy %s %s, %s, %s, take-profit %s, stop-loss %s"
+                 % (order["qty"], order["symbol"], how,
+                    "delivery (CNC)" if s.get("product") == "delivery" else "day",
+                    order["take_profit_limit_price"], order["stop_loss_stop_price"]))
+    if s.get("product") == "delivery":
+        lines.append("Delivery (CNC): held overnight, sell by %s if neither the stop nor the target came. A gap "
+                     "down can open past the stop." % (s.get("hold_until") or "the plan's sell-by day"))
+    elif s["flat_by"]:
         lines.append("Flat by %s New York: anything still open then gets closed (trader-alerts rings, "
                      "trader-broker flatten)." % s["flat_by"])
     lines.append("")

@@ -13,7 +13,9 @@ description: >-
   connector, and setting order tools to "Needs approval". Use when the user
   says "place the order", "buy it", "execute", "send it to my broker",
   "close my position", "flatten", "get me out", "connect Alpaca", "set up
-  paper trading", or after /trader-risk passes.
+  paper trading", or after /trader-risk passes. In India mode it also keeps
+  delivery holdings: "what am I holding", "check my holdings", "I sold
+  HINDPETRO", "record my delivery buy" (holdings.py).
 argument-hint: "[order number]"
 ---
 
@@ -240,6 +242,33 @@ python3 "${CLAUDE_SKILL_DIR}/ticket.py" show           # one ticket per trade, i
   `result --status placed`, then `fill` with their price), so the sheet's "taken today" and the
   risk manager's daily limits stay true.
 - Intraday positions are squared off by the broker near the close; the plan is flat by 15:15.
+
+### Delivery trades (held for days)
+
+A plan from `exit.py swing` carries `"product": "delivery"`. For those, `show` and `sheet` say
+**Delivery** (not intraday) and **DELIVERY, hold to DATE**, and the steps are: buy in the app as a
+Delivery order, then a **GTT** stop-loss (and a GTT target) that lasts for days, because a plain
+stop-loss order ends at the close. Groww may ask the user to authorise the sell with CDSL TPIN.
+Delivery trades do not count toward the day's intraday trades or loss limit; the sheet lists them
+in their own **Delivery holdings** block.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" add HINDPETRO.NS --price 391.50   # after the buy fills
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" check                             # once a day, after 3:30 PM
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" move HINDPETRO.NS --stop 395.20   # they moved the GTT stop
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" close HINDPETRO.NS --price 410.80 # they sold
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" list
+```
+
+- `add` takes the stop, the target, the sell-by day and the shares from `trader/plan.json` and
+  `trader/orders.json`; `--price` is the user's fill.
+- `check` reads each holding's daily bars and says one of: **STOP HIT** or **TARGET HIT** (on
+  which day; record the sale), **SELL TODAY** (the sell-by day came and neither hit), **MOVE THE
+  STOP** (breakeven at 1R, then trailing, on daily closes: modify the GTT, then `move`), or
+  **HOLD**, with the profit or loss so far after Groww's delivery charges. Read the action out
+  as it is; the user changes the GTT or sells in the app themselves.
+- `close` records the sale: days held, the result before and after charges, and R.
+- The dashboard shows a **Delivery holdings** panel with the same actions.
 
 Zerodha users who do want Claude to place orders can set `"broker": "kite"` (Zerodha's official
 Kite MCP server, https://mcp.kite.trade/mcp): with `"paper": true` nothing is sent; with

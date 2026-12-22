@@ -41,6 +41,7 @@ news = load_india("trader-news", "news")
 facts = load_india("trader-analyst", "facts")
 deals = load("trader-pelosi", "deals")
 dash = load_india("trader-broker", "dashboard")
+hold = load_india("trader-broker", "holdings")
 ALL = (alerts, scan, entry, exit_, tm, size, check, ticket, news)
 
 
@@ -590,6 +591,157 @@ class DailyTrend(unittest.TestCase):
         hits = scan.add_trends([{"symbol": "X.NS", "price": 190.0}], {"X.NS": ser},
                                datetime.datetime(2026, 12, 21, 6, 0))
         self.assertEqual(hits[0]["daily_trend"]["trend"], "up")
+
+
+class Delivery(unittest.TestCase):
+    """A delivery (CNC) trade, held for days: plan on daily bars, size, check, sheet, holdings."""
+
+    def setUp(self):
+        self.cwd = os.getcwd()
+        self.d = tempfile.mkdtemp()
+        os.chdir(self.d)
+        os.makedirs("trader")
+        with open(os.path.join("trader", "config.json"), "w") as fh:
+            json.dump({"market": "IN", "budget": 15000, "max_order_inr": 12000, "max_loss_per_trade_inr": 500,
+                       "max_daily_loss_inr": 1000, "no_entries_before": "09:30", "no_entries_after": "14:45",
+                       "broker": "groww"}, fh)
+        self.chart = os.path.join(self.d, "HINDPETRO.NS.json")
+        with open(self.chart, "w") as fh:
+            json.dump(fx.daily_chart(), fh)
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        shutil.rmtree(self.d)
+
+    def plan(self):
+        code, out, err = run(exit_, ["swing", "HINDPETRO.NS", "--offline", self.chart, "--date", "2026-12-18",
+                                     "--now", "2026-12-18 13:00", "--write"])
+        self.assertEqual(code, 0, err)
+        return out, json.load(open(os.path.join("trader", "plan.json")))
+
+    def test_the_swing_plan(self):
+        out, p = self.plan()
+        bars = hold.daily_bars("HINDPETRO.NS", self.chart)
+        done = [b for b in bars if b["date"] < fx.DAY]
+        low10 = min(b["l"] for b in done[-10:])
+        self.assertEqual((p["product"], p["setup"], p["interval"], p["flat_by"]), ("delivery", "swing", "1d", None))
+        self.assertEqual(p["entry"], bars[-1]["c"])
+        self.assertAlmostEqual(p["stop"], round(low10, 2) - 0.05, places=2)     # one 5-paise tick under the low
+        self.assertEqual(p["hold_until"], "2027-01-04")                         # 10 trading days, Christmas out
+        self.assertEqual(p["daily_trend"], "up")
+        self.assertAlmostEqual(p["target"], float(exit_.to_tick(exit_.D(p["entry"]) + 2 * exit_.D(str(p["risk_per_share"])))),
+                               places=2)
+        self.assertIn("hold up to 10 trading days", out)
+        self.assertIn("a gap down can open past the stop", out)
+
+    def test_the_time_machine_says_it_does_not_fit(self):
+        self.plan()
+        code, out, err = run(tm, ["run", "--now", "2026-12-18 13:00"])
+        self.assertEqual(code, 1)
+        self.assertIn("this is a delivery plan", err)
+
+    def test_delivery_charges_by_hand(self):
+        c = size.round_trip_charges(28, 391.50, 381.85, size.CHARGE_TABLES["groww_delivery"])
+        self.assertEqual((c["stt"], c["stamp"], c["dp"], c["total"]), (21.65, 1.64, 20.0, 73.23))
+        self.assertEqual(hold.charges(28, 391.50, 381.85), 73.23)
+        self.assertEqual(check.round_trip_charges(28, 391.50, 381.85, check.charge_rates({}, "delivery")), 73.23)
+
+    def test_size_check_and_sheet(self):
+        self.plan()
+        code, out, err = run(size, ["--write", "--now", "2026-12-18 15:10"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("Charges for the round trip (delivery)", out)
+        self.assertIn("| DP \u20b920", out)
+        self.assertIn("sell by 2027-01-04", out)
+        o = json.load(open(os.path.join("trader", "orders.json")))["orders"][0]
+        self.assertEqual((o["plan"]["product"], o["plan"]["hold_until"], o["plan"]["flat_by"]),
+                         ("delivery", "2027-01-04", None))
+        # 15:10 is past the intraday entry window (14:45) but the market is open: a delivery buy passes
+        code, out, err = run(check, ["--now", "2026-12-18 15:10"])
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("PASS  #1 buy HINDPETRO.NS", out)
+        self.assertIn("delivery (CNC): held overnight", out)
+        code, out, _ = run(ticket, ["show", "--now", "2026-12-18 15:10"])
+        self.assertIn("in the Groww app, BUY", out)
+        self.assertIn(", Delivery, market.", out)
+        self.assertIn("set a GTT stop-loss", out)
+        code, out, _ = run(ticket, ["sheet", "--now", "2026-12-18 15:10"])
+        self.assertIn("DELIVERY, hold to 2027-01-04", out)
+
+    def test_open_holdings_cap_blocks(self):
+        self.plan()
+        run(size, ["--write", "--now", "2026-12-18 11:00"])
+        with open(os.path.join("trader", "holdings.json"), "w") as fh:
+            json.dump({"open": [{"symbol": "A.NS"}, {"symbol": "B.NS"}, {"symbol": "C.NS"}], "closed": []}, fh)
+        code, out, _ = run(check, ["--now", "2026-12-18 11:00"])
+        self.assertEqual(code, 1)
+        self.assertIn("holdings: 3 delivery trades already open, your limit is 3", out)
+
+    def test_holdings_add_check_move_close(self):
+        self.plan()
+        run(size, ["--write", "--now", "2026-12-18 11:00"])
+        code, out, err = run(hold, ["add", "HINDPETRO.NS", "--price", "438.40", "--now", "2026-12-18 11:05"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("(delivery)", out)
+        code, out, _ = run(hold, ["add", "HINDPETRO.NS", "--now", "2026-12-18 11:06"])
+        self.assertEqual(code, 1)                                   # already open
+        code, out, err = run(hold, ["check", "--offline", self.chart, "--now", "2026-12-18 15:00"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("HOLD: stop", out)
+        h = json.load(open(os.path.join("trader", "holdings.json")))["open"][0]
+        self.assertEqual(h["last_check"]["state"], "hold")
+        code, out, _ = run(ticket, ["sheet", "--now", "2026-12-18 15:00"])
+        self.assertIn("Delivery holdings (1 open)", out)
+        code, out, _ = run(hold, ["move", "HINDPETRO.NS", "--stop", "400"])
+        self.assertEqual(code, 1)                                   # under the stop: a stop only moves up
+        stop = h["stop"]
+        code, out, _ = run(hold, ["move", "HINDPETRO.NS", "--stop", "%.2f" % (stop + 1)])
+        self.assertEqual(code, 0)
+        code, out, err = run(hold, ["close", "HINDPETRO.NS", "--price", "450", "--date", "2026-12-24",
+                                    "--now", "2026-12-24 14:00"])
+        self.assertEqual(code, 0, err)
+        doc = json.load(open(os.path.join("trader", "holdings.json")))
+        c = doc["closed"][0]
+        self.assertEqual(doc["open"], [])
+        self.assertEqual(c["days"], 4)                              # 21, 22, 23, 24 December
+        self.assertEqual(c["pnl"], round((450 - 438.40) * c["qty"], 2))
+        self.assertEqual(c["pnl_net"], round(c["pnl"] - hold.charges(c["qty"], 438.40, 450), 2))
+        code, out, _ = run(hold, ["list"])
+        self.assertIn("Closed: 1 trade, 1 won", out)
+
+    def bars_after(self, path):
+        doc = fx.daily_chart(last=datetime.date(2026, 12, 24), sessions=83, path=path)
+        with open(self.chart, "w") as fh:
+            json.dump(doc, fh)
+        return hold.daily_bars("HINDPETRO.NS", self.chart)
+
+    def holding(self, **kw):
+        h = {"symbol": "HINDPETRO.NS", "qty": 20, "price": 438.0, "date": "2026-12-18", "stop": 430.0,
+             "stop_planned": 430.0, "target": 454.0, "hold_until": "2027-01-04"}
+        h.update(kw)
+        return h
+
+    def test_assess_stop_target_time_and_trail(self):
+        today = datetime.date(2026, 12, 24)
+        bars = self.bars_after([(440, 436, 439), (441, 429, 431), (440, 432, 438)])   # the 23rd dips to 429
+        self.assertEqual(hold.assess(self.holding(), bars, today)["state"], "stop")
+        bars = self.bars_after([(445, 437, 444), (455, 443, 452), (451, 447, 449)])   # the 23rd tags 455
+        self.assertEqual(hold.assess(self.holding(), bars, today)["state"], "target")
+        bars = self.bars_after([(441, 436, 439), (442, 436, 440), (442, 437, 441)])
+        r = hold.assess(self.holding(hold_until="2026-12-24"), bars, today)
+        self.assertEqual(r["state"], "time")
+        self.assertIn("SELL TODAY", r["action"])
+        bars = self.bars_after([(447, 440, 446), (449, 444, 448), (450, 445, 449)])   # up 1R+ on closes
+        r = hold.assess(self.holding(target=470.0), bars, today, exit_)
+        self.assertEqual(r["state"], "move")
+        self.assertGreaterEqual(r["new_stop"], 438.0)                                # at least breakeven
+        self.assertIn("MOVE THE STOP", r["action"])
+
+    def test_the_daily_scan_marks_the_trend(self):
+        res = fx.daily_chart()["chart"]["result"][0]
+        ser = scan.series_from_result(res)
+        closes = [c for c in ser["c"]]
+        self.assertEqual(scan.daily_trend(closes, closes[-1])["trend"], "up")
 
 
 class RupeeKeys(unittest.TestCase):

@@ -563,6 +563,9 @@ def load_plan(a, now_utc):
 
 def normalize_plan(raw, src="flags"):
     """A plan dict (trader/plan.json shape) -> the checked plan the time machine runs."""
+    if (raw or {}).get("product") == "delivery":
+        raise TMError("this is a delivery plan (held for days); the Time Machine replays one trading day "
+                      "of 5-minute bars, so it does not fit. Size it with /trader-budget")
     sym = str(raw.get("symbol") or "").strip().upper()
     if not re.match(r"^[A-Z0-9][A-Z0-9&.\-]{0,24}$", sym):
         raise TMError("the plan needs a ticker symbol, got %r" % raw.get("symbol"))
