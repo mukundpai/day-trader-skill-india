@@ -210,6 +210,9 @@ them (`RELIANCE.NS`, `BAJAJ-AUTO.NS`, `M&M.NS`; BSE: `500325.BO`). Always add `.
   20-day average and the 20-day is above the 50-day, "AGAINST" when it is under both and they
   fall, "mixed" otherwise. The watchlist carries `daily_trend`. Prefer breakouts with the daily
   trend and say so; `--no-trend` skips it.
+- The `daily` scan marks each hit the same way, from the closes it already has. For a delivery
+  (swing) pick held for days, prefer a daily setup **with the daily trend**, then plan it with
+  `exit.py swing`.
 
 ## Safety
 

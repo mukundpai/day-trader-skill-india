@@ -173,6 +173,12 @@ item, the loss and the reward after charges, and the order's plan carries `charg
 `"charges": {"brokerage_pct": 0.05}`, or `"charges": "none"` to leave them out. Say plainly that
 the contract note is the final word.
 
+**Delivery (CNC).** A plan with `"product": "delivery"` (from `exit.py swing`) is sized with
+Groww's delivery charges instead: STT 0.1 % on the buy and on the sell, stamp duty 0.015 % on the
+buy, a DP charge of about Rs 20 on the sell (plus GST), brokerage as intraday. There is no
+flat-by; the report says the sell-by day and that a gap can open past the stop.
+`delivery_max_loss_per_trade_inr` sets a separate limit for delivery trades if the user wants one.
+
 ## Safety
 
 - Education and tooling, not financial advice. A PASS is a rules check, not a recommendation.

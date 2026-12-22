@@ -470,7 +470,7 @@ def read_text(path):
         return fh.read()
 
 
-def load_chart(sym, interval, day, offline=None):
+def load_chart(sym, interval, day, offline=None, rng=None):
     ysym = sym.upper() if sym.upper().endswith(INDIA_SUFFIXES) else sym.upper().replace(".", "-")
     if offline:
         path = offline
@@ -486,7 +486,8 @@ def load_chart(sym, interval, day, offline=None):
             raise PlanError("could not read %s: %s" % (path, e))
     else:
         back = (to_eastern(utc_now()).date() - day).days
-        rng = "1d" if back <= 0 else "5d" if back <= 6 else "1mo" if back <= 28 else "60d"
+        if rng is None:
+            rng = "1d" if back <= 0 else "5d" if back <= 6 else "1mo" if back <= 28 else "60d"
         if interval == "1m" and back > 6:
             raise PlanError("Yahoo keeps 1-minute bars for about a week")
         text = yahoo_get("/v8/finance/chart/%s?range=%s&interval=%s" % (ysym, rng, interval))
@@ -715,6 +716,8 @@ def describe(plan):
         when = " at %s" % plan["entry_time"]
         if plan.get("entry_bar") is not None:
             when += " (bar %d)" % plan["entry_bar"]
+    if plan.get("product") == "delivery":
+        return describe_swing(plan)
     out = ["Exit plan: %s long, %s, %s on %s bars" % (
         plan["symbol"], day.strftime("%a %Y-%m-%d"), setup, "5-minute" if plan["interval"] == "5m" else "1-minute")]
     out.append("  Entry         %s%s" % (money(plan["entry"]), when))
@@ -771,6 +774,142 @@ def cmd_show(a):
     return 0
 
 
+# ---------------------------------------------------------------- swing: a delivery trade held for days
+# Delivery (CNC in Groww): bought today, held for days, sold later. The plan is made on DAILY bars:
+#   stop    under the lowest low of the last 10 completed sessions (one tick under), or K x ATR(14)
+#           of the daily bars, or your price
+#   target  2R by default
+#   time    sell after --hold-days trading days (10) if neither the stop nor the target came
+# There is no flat-by: it is held overnight, so a gap can open past the stop. The plan says so.
+
+SWING_LOOKBACK = 10
+SWING_HOLD_DAYS = 10
+
+
+def daily_bars(chart, today):
+    """[{date, h, l, c}] one bar a day up to and including today, oldest first."""
+    out = {}
+    for b in chart["bars"]:
+        d = to_eastern(utc_of(b["t"])).date()
+        if d <= today:
+            out[d] = dict(b, date=d)
+    return [out[k] for k in sorted(out)]
+
+
+def add_trading_days(day, n):
+    d, left = day, n
+    while left > 0:
+        d += datetime.timedelta(days=1)
+        if session(d):
+            left -= 1
+    return d
+
+
+def swing_plan(symbol, bars, today, entry=None, stop_text=None, target_text=None, hold_days=SWING_HOLD_DAYS,
+               lookback=SWING_LOOKBACK):
+    """Daily bars -> a delivery plan dict. Raises PlanError with the reason."""
+    done = [b for b in bars if b["date"] < today]
+    if len(done) < max(lookback, 20):
+        raise PlanError("a swing plan needs at least %d completed daily bars of %s; found %d"
+                        % (max(lookback, 20), symbol, len(done)))
+    price = D(round(entry if entry is not None else bars[-1]["c"], 2), "--entry")
+    stop_text = (stop_text or "swing-low").strip().lower()
+    atr = atr_n = None
+    if stop_text in ("swing-low", "swing", "swing_low"):
+        low = D(round(min(b["l"] for b in done[-lookback:]), 2))
+        raw = low - (nse_tick(low) if INDIA else CENT)
+        rule, param, label = "price", raw, "under the %d-day low %s" % (lookback, num(low))
+    else:
+        rule, param = parse_stop(stop_text)
+        if rule in ("or_mid", "or_low"):
+            raise PlanError("a swing plan has no opening range: use swing-low, atr:K, pct:X or price:X")
+        label = None
+        if rule == "atr":
+            atr, atr_n = atr_of(done)
+    target_rule, target_param = parse_target(target_text or "2R")
+    c = compute(price, rule, param, target_rule, target_param, atr=atr, atr_bars=atr_n)
+    if label:
+        c["stop_label"] = label
+    closes = [b["c"] for b in done]
+    sma20 = sum(closes[-20:]) / 20.0
+    sma50 = sum(closes[-50:]) / 50.0 if len(closes) >= 50 else None
+    p = float(price)
+    trend = None
+    if sma50 is not None:
+        trend = "up" if p > sma20 > sma50 else "down" if p < sma20 < sma50 else "mixed"
+    hold_days = int(hold_days)
+    if not 1 <= hold_days <= 60:
+        raise PlanError("--hold-days must be between 1 and 60 trading days")
+    plan = {"created_by": "trader-exit", "symbol": symbol.upper(), "side": "buy", "date": today.isoformat(),
+            "setup": "swing", "product": "delivery", "entry": float(c["entry"]), "entry_time": None,
+            "entry_bar": None, "interval": "1d", "opening_range": None,
+            "stop": float(c["stop"]), "stop_rule": "swing_low" if label else rule, "stop_label": c["stop_label"],
+            "target": float(c["target"]), "target_r": float(c["target_r"]), "target_label": c["target_label"],
+            "risk_per_share": float(c["risk"]), "reward_risk": float(c["reward_risk"]), "flat_by": None,
+            "hold_days": hold_days, "hold_until": add_trading_days(today, hold_days).isoformat(),
+            "stop_detail": c["stop_detail"], "daily_trend": trend,
+            "sma20": round(sma20, 2), "sma50": round(sma50, 2) if sma50 is not None else None, "note": NOTE}
+    if atr is not None:
+        plan["atr"], plan["atr_bars"] = round(atr, 4), atr_n
+    warn = []
+    pct = c["risk"] / c["entry"] * 100
+    if pct > 8:
+        warn.append("the stop is %s%% under the entry: a wide stop means few shares for your max loss"
+                    % num(pct.quantize(CENT)))
+    if trend == "down":
+        warn.append("the price is under its 20- and 50-day averages and they are falling: buying against the "
+                    "daily trend is the weaker trade")
+    return plan, warn
+
+
+def describe_swing(plan):
+    e, risk = D(plan["entry"]), D(plan["risk_per_share"])
+    pct = (risk / e * 100).quantize(CENT, rounding=ROUND_HALF_UP)
+    day = datetime.date.fromisoformat(plan["date"])
+    trend = {"up": "with the daily trend (above its 20- and 50-day averages)",
+             "down": "AGAINST the daily trend (under its 20- and 50-day averages)",
+             "mixed": "daily trend mixed"}.get(plan.get("daily_trend"), "daily trend unknown")
+    return ["Delivery plan: %s, buy %s and hold up to %d trading days, on daily bars"
+            % (plan["symbol"], day.strftime("%a %Y-%m-%d"), plan["hold_days"]),
+            "  Entry         %s, %s" % (money(plan["entry"]), trend),
+            "  Stop          %s  %s%s" % (money(plan["stop"]), plan["stop_label"],
+                                         (": " + plan["stop_detail"]) if plan.get("stop_detail") else ""),
+            "  Target        %s  %s" % (money(plan["target"]), plan["target_label"]),
+            "  Risk a share  %s (%s%% of the entry)" % (money(plan["risk_per_share"]), pct),
+            "  Reward:risk   %s" % ratio(plan["reward_risk"]),
+            "  Sell by       %s (end of the day) if neither the stop nor the target came first" % plan["hold_until"],
+            "Held overnight: a gap down can open past the stop, and the loss can be bigger than planned.",
+            NOTE]
+
+
+def cmd_swing(a):
+    now = parse_now(a.now)
+    today = to_eastern(now).date()
+    if a.date:
+        today = datetime.date.fromisoformat(a.date)
+    chart = load_chart(a.symbol, "1d", today, a.offline, rng="6mo")
+    plan, warn = swing_plan(a.symbol, daily_bars(chart, today), today, a.entry, a.stop, a.target, a.hold_days)
+    plan["created_at"] = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+    if a.write:
+        d = os.path.dirname(a.write)
+        if d:
+            os.makedirs(d, exist_ok=True)
+        with open(a.write, "w", encoding="utf-8") as fh:
+            json.dump(plan, fh, indent=2)
+            fh.write("\n")
+    if a.json:
+        print(json.dumps(dict(plan, warnings=warn), indent=2))
+        return 0
+    for line in describe_swing(plan):
+        print(line)
+    for w in warn:
+        print("Note: " + w + ".")
+    if a.write:
+        print("Wrote %s." % a.write)
+    print("Next: /trader-budget sizes it with delivery charges, /trader-risk checks it, then the sheet. Nothing was placed.")
+    return 0
+
+
 # ---------------------------------------------------------------- trail: move the stop up as it works
 # One rule, in steps of R (R = entry minus the planned stop), measured on 5-minute CLOSES so a
 # single wick does not move anything:
@@ -796,8 +935,8 @@ def trail_stop(plan, bars, current=None, cost_per_share=Decimal("0")):
     if not after:
         return {"stage": "waiting", "r_now": None, "best_close": None, "stop": cur, "move": False, "hit": False,
                 "why": "no closed bar after the entry yet"}
-    best = D(round(max(b["c"] for b in after), 4))
-    last = D(round(after[-1]["c"], 4))
+    best = D(round(max(b["c"] for b in after), 2))
+    last = D(round(after[-1]["c"], 2))
     hit = any(D(round(b["l"], 4)) <= cur for b in after[-1:])
     r_best = (best - e) / r
     breakeven = e + cost_per_share
@@ -921,6 +1060,17 @@ def _main(argv=None):
     p.add_argument("--plan", default="trader/plan.json")
     p.add_argument("--now")
     p.add_argument("--json", action="store_true")
+    p = sub.add_parser("swing", help="a delivery trade held for days: stop, target and sell-by on daily bars")
+    p.add_argument("symbol")
+    p.add_argument("--entry", type=float, help="your buy price (default: the latest price)")
+    p.add_argument("--stop", help="swing-low (default: under the 10-day low), atr:K, pct:X or price:X")
+    p.add_argument("--target", help="2R (default), 1.5R, 3R, price:X")
+    p.add_argument("--hold-days", type=int, default=SWING_HOLD_DAYS, help="sell after this many trading days (10)")
+    p.add_argument("--date", help="the buy day, YYYY-MM-DD (default today)")
+    p.add_argument("--offline", metavar="PATH", help="saved Yahoo daily chart JSON instead of the network")
+    p.add_argument("--now")
+    p.add_argument("--write", nargs="?", const="trader/plan.json", metavar="PATH")
+    p.add_argument("--json", action="store_true")
     p = sub.add_parser("trail", help="move the stop up as the trade works (breakeven at 1R, trail from 2R)")
     p.add_argument("--plan", default="trader/plan.json")
     p.add_argument("--current", type=float, help="your stop now, if you already moved it")
@@ -935,7 +1085,7 @@ def _main(argv=None):
         ap.print_help()
         return 1
     try:
-        return {"plan": cmd_plan, "show": cmd_show, "trail": cmd_trail}[a.cmd](a)
+        return {"plan": cmd_plan, "show": cmd_show, "trail": cmd_trail, "swing": cmd_swing}[a.cmd](a)
     except PlanError as e:
         print("exit.py: %s" % e, file=sys.stderr)
         return 1

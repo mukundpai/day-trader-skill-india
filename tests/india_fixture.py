@@ -71,3 +71,28 @@ def chart(symbol="RELIANCE.NS", sessions=61, bars_last_day=75, seed=7):
                                   "indicators": {"quote": [{"open": o, "high": h, "low": l, "close": c,
                                                             "volume": v}]}}],
                       "error": None}}
+
+
+def daily_chart(symbol="HINDPETRO.NS", sessions=80, last=DAY, path=None):
+    """Daily bars (Yahoo v8, interval 1d) ending on `last`: a steady uptrend, so the 20-day average
+    sits above the 50-day. `path` overrides the closes after the trend (a list of (high, low, close))
+    to script the days after a buy."""
+    days = trading_days(sessions, last)
+    t, o, h, l, c, v = [], [], [], [], [], []
+    price = 300.0
+    for i, day in enumerate(days):
+        price = round(price * 1.004 + (1.5 if i % 7 == 3 else -0.8 if i % 5 == 1 else 0.3), 2)
+        hi, lo = round(price * 1.008, 2), round(price * 0.992, 2)
+        t.append(ts(day, 0))
+        o.append(price)
+        h.append(hi)
+        l.append(lo)
+        c.append(price)
+        v.append(1000000)
+    for k, (hi, lo, cl) in enumerate(path or []):
+        i = len(c) - len(path) + k
+        h[i], l[i], c[i] = hi, lo, cl
+    return {"chart": {"result": [{"meta": {"symbol": symbol, "regularMarketPrice": c[-1], "currency": "INR"},
+                                  "timestamp": t,
+                                  "indicators": {"quote": [{"open": o, "high": h, "low": l, "close": c,
+                                                            "volume": v}]}}], "error": None}}

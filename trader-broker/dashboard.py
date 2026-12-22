@@ -44,6 +44,7 @@ def _load(path, name):
 ticket = _load(os.path.join(HERE, "ticket.py"), "trader_ticket_for_dashboard")
 alerts = _load(os.path.join(os.path.dirname(HERE), "trader-alerts", "alerts.py"),
                "trader_alerts_for_dashboard")
+holdmod = _load(os.path.join(HERE, "holdings.py"), "trader_holdings_for_dashboard")
 exitplan = _load(os.path.join(os.path.dirname(HERE), "trader-exit", "exit.py"), "trader_exit_for_dashboard")
 INDIA = bool(getattr(ticket, "INDIA", False))
 OFFSET = datetime.timedelta(hours=5, minutes=30) if INDIA else None
@@ -347,7 +348,38 @@ def collect(root="trader", now_utc=None, prices=True):
                       "count": len(wl.get("hits") or [])},
         "alerts": alert_rows, "log": log,
         "flat_by": flat_by,
+        "holdings": holdings_rows(root, prices),
     }
+
+
+def holdings_rows(root, prices=True):
+    """Open delivery holdings (trader/holdings.json) with the price now and the result after charges."""
+    doc = read(os.path.join(root, "holdings.json")) or {}
+    rows = []
+    for h in doc.get("open", []) if isinstance(doc, dict) else []:
+        if not isinstance(h, dict) or _f(h.get("qty")) is None or _f(h.get("price")) is None:
+            continue
+        chk = h.get("last_check") or {}
+        price = None
+        if prices:
+            ch = live_chart(h["symbol"])
+            if ch is not None:
+                try:
+                    price = _f(ch["chart"]["result"][0]["meta"].get("regularMarketPrice"))
+                except (KeyError, IndexError, TypeError):
+                    price = None
+        if price is None:
+            price = _f(chk.get("last"))
+        qty, buy = _f(h["qty"]), _f(h["price"])
+        row = {"symbol": h["symbol"], "qty": qty, "price": buy, "date": h.get("date"), "stop": _f(h.get("stop")),
+               "target": _f(h.get("target")), "hold_until": h.get("hold_until"), "now": price,
+               "action": chk.get("action") or "run holdings.py check", "checked": chk.get("at")}
+        if price is not None:
+            row["pnl"] = round((price - buy) * qty, 2)
+            fee = holdmod.charges(qty, buy, price) if holdmod else 0.0
+            row["pnl_net"] = round(row["pnl"] - fee, 2)
+        rows.append(row)
+    return rows
 
 
 # ---------------------------------------------------------------- the page
@@ -496,6 +528,7 @@ foot,.foot{display:block;color:var(--mute);font-size:13px;margin-top:22px}
 
 <section class="trades"><h2 id="tradesTitle" style="margin-top:28px">Trades to place by hand</h2><div id="trades"></div></section>
 
+<section class="panel" id="holdBox" style="margin-top:14px;display:none"><h2>Delivery holdings</h2><div id="hold"></div></section>
 <div class="lower">
   <section class="panel"><h2>Watchlist from the scanner</h2><div id="watch"></div></section>
   <section class="panel"><h2>Alerts</h2><div id="alerts"></div><h2 style="margin-top:22px">Today's log</h2><div id="log"></div></section>
@@ -639,7 +672,16 @@ function drawAlerts(){const a=$("alerts"), l=$("log"); a.replaceChildren(); l.re
   if(!DATA.log.length) l.append(el("div",{cls:"mute"},"Nothing taken yet today."));
   else {const tb=el("tbody"); DATA.log.forEach(r=>tb.append(el("tr",{},el("td",{cls:"num"},r.at),el("td",{},(r.side||"").toUpperCase()+" "+(r.qty||"")+" "+(r.symbol||"").replace(/\.(NS|BO)$/,"")),
     el("td",{},r.status),el("td",{cls:"num"},r.risk!=null?R(r.risk)+" at risk":"")))); l.append(el("div",{cls:"scroll"},el("table",{},tb)));}}
-function drawAll(){drawTimeline(); drawSteps(); drawLimits(); drawPnl(); drawTrades(); drawWatch(); drawAlerts(); tick();}
+function drawHold(){const rows=DATA.holdings||[], box=$("holdBox"), b=$("hold"); b.replaceChildren(); box.style.display=rows.length?"":"none"; if(!rows.length) return;
+  const tot=rows.reduce((a,r)=>a+(r.pnl_net||0),0);
+  b.append(el("div",{cls:"mute",style:"margin:-6px 0 10px"},rows.length+" held for days (delivery) | "+(tot>=0?"+":"-")+R(Math.abs(tot))+" after charges so far | sell each by its date"));
+  const tb=el("tbody"); rows.forEach(r=>{const go=/^(MOVE|SELL|stop|target)/i.test(r.action);
+    tb.append(el("tr",{},el("td",{},el("b",{},r.symbol.replace(/\.(NS|BO)$/,""))),el("td",{cls:"num"},r.qty+" @ "+P(r.price)),el("td",{cls:"num"},r.now!=null?P(r.now):"-"),
+      el("td",{cls:"num",style:"color:"+((r.pnl_net||0)>=0?"var(--green)":"var(--red)")},r.pnl_net!=null?(r.pnl_net>=0?"+":"-")+R(Math.abs(r.pnl_net)):"-"),
+      el("td",{cls:"num"},P(r.stop)+" / "+(r.target!=null?P(r.target):"-")),el("td",{cls:"num"},r.hold_until||"-"),
+      el("td",{},el("span",{cls:"badge "+(go?"b-warn":"")},r.action))));});
+  b.append(el("div",{cls:"scroll"},el("table",{},el("thead",{},el("tr",{},["Stock","Bought","Now","After charges","Stop / target","Sell by","What to do"].map(x=>el("th",{},x)))),tb)));}
+function drawAll(){drawTimeline(); drawSteps(); drawLimits(); drawPnl(); drawTrades(); drawHold(); drawWatch(); drawAlerts(); tick();}
 drawAll(); setInterval(tick,1000);
 let last=Date.now();
 if(LIVE){ setInterval(async()=>{ try{const r=await fetch("data.json",{cache:"no-store"}); if(!r.ok) return; const d=await r.json();

@@ -342,15 +342,20 @@ def rupee_keys(cfg):
 CHARGE_TABLES = {
     "groww": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
               "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
+    "groww_delivery": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_buy_pct": 0.1, "stt_sell_pct": 0.1,
+                       "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0,
+                       "dp_sell": 20.0},
 }
 
 
-def charge_rates(cfg):
+def charge_rates(cfg, product="intraday"):
     if not INDIA:
         return None
     want = (cfg or {}).get("charges", DEFAULTS.get("charges"))
     if want in (None, False, "none", "off", ""):
         return None
+    if product == "delivery":
+        want = (cfg or {}).get("delivery_charges", "groww_delivery")
     if isinstance(want, dict):
         base = dict(CHARGE_TABLES.get(str(want.get("table", "groww")).lower(), CHARGE_TABLES["groww"]))
         base.update({k: float(v) for k, v in want.items() if k in base and _f(v) is not None})
@@ -367,9 +372,20 @@ def round_trip_charges(qty, buy, sell, rates):
     brokerage = min(cap, bv * rates["brokerage_pct"] / 100.0) + min(cap, sv * rates["brokerage_pct"] / 100.0)
     exchange = (bv + sv) * rates["exchange_pct"] / 100.0
     sebi = (bv + sv) * rates["sebi_pct"] / 100.0
-    gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
-    return round(brokerage + sv * rates["stt_sell_pct"] / 100.0 + exchange + sebi
-                 + bv * rates["stamp_buy_pct"] / 100.0 + gst, 2)
+    dp = rates.get("dp_sell", 0.0)
+    gst = (brokerage + exchange + sebi + dp) * rates["gst_pct"] / 100.0
+    stt = (sv * rates["stt_sell_pct"] + bv * rates.get("stt_buy_pct", 0.0)) / 100.0
+    return round(brokerage + stt + exchange + sebi + bv * rates["stamp_buy_pct"] / 100.0 + gst + dp, 2)
+
+
+def open_deliveries(path=os.path.join("trader", "holdings.json")):
+    """How many delivery (CNC) holdings are open, from trader-broker/holdings.py."""
+    try:
+        with open(path, encoding="utf-8") as fh:
+            doc = json.load(fh)
+        return len([h for h in doc.get("open", []) if isinstance(h, dict)])
+    except (OSError, ValueError, AttributeError):
+        return 0
 
 
 def fingerprint(order):
@@ -500,10 +516,13 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
             loss_today += ml
     placed_keys = {(str(r.get("symbol", "")).upper(), r.get("side")) for r in done_today}
     win_reasons, win_warns = window_check(now_et, c)
+    market_reasons, _ = window_check(now_et, dict(c, no_entries_before=OPEN.strftime("%H:%M"),
+                                                  no_entries_after=_shift(CLOSE, 1.0 / 12).strftime("%H:%M")))
     pdt_n, pdt_list = day_trades(state, today) if c.get("pdt_guard") else (0, [])
     seen = set()
     results = []
     batch_entries, batch_loss = 0, 0.0
+    batch_deliveries = 0
     if not c.get("paper", True):
         top_warn.append("LIVE account (\"paper\": false): these orders use real money")
     top_warn.extend(win_warns)
@@ -674,6 +693,8 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
 
         # day-trade checks: stop, loss, reward:risk, daily loss, trades, window, pdt
         max_loss = risk_ps = rr = stop = target = None
+        delivery = INDIA and plan.get("product") == "delivery"
+        product = "delivery" if delivery else "intraday"
         if kind == "entry" and side in ("buy", "sell"):
             long = side == "buy"
             leg_stop, plan_stop = _f(o.get("stop_loss_stop_price")), _f(plan.get("stop"))
@@ -700,10 +721,12 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                     risk_ps = risk_c / 100.0
                     shares = q if q is not None else ((value or 0) / ref)
                     max_loss = round(shares * risk_ps, 2)
-                    fees = round_trip_charges(shares, ref, stop, charge_rates(c)) if long else 0.0
+                    fees = round_trip_charges(shares, ref, stop, charge_rates(c, product)) if long else 0.0
                     gross = max_loss
                     max_loss = round(max_loss + fees, 2)
                     cap = _f(c.get("max_loss_per_trade_usd"))
+                    if delivery and _f(c.get("delivery_max_loss_per_trade_usd")):
+                        cap = _f(c["delivery_max_loss_per_trade_usd"])
                     if cap and max_loss > cap + CENT:
                         later.append("loss: %s shares x %s risk a share = %s at the stop%s, over your %s max loss "
                                      "per trade" % (_num(shares), _p(risk_ps), money(gross),
@@ -723,17 +746,28 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
                         later.append("reward:risk: no target to measure it against (min_reward_risk %s)"
                                      % _num(min_rr))
             daily = _f(c.get("max_daily_loss_usd"))
+            if delivery:
+                # a delivery trade is held for days: it does not use today's intraday loss or trade count,
+                # it has its own cap on open holdings, and the market-hours window instead of 09:30 to 14:45
+                daily = None
+                cap_o = int(c.get("max_open_deliveries", 3) or 0)
+                held = open_deliveries()
+                if cap_o and held + batch_deliveries >= cap_o:
+                    later.append("holdings: %d delivery trades already open, your limit is %d "
+                                 "(\"max_open_deliveries\")" % (held + batch_deliveries, cap_o))
+                warns.append("delivery (CNC): held overnight, a gap down can open past the stop %s; sell by %s"
+                             % (_p(stop) if stop else "", plan.get("hold_until") or "the plan's sell-by day"))
             if daily and max_loss is not None:
                 used = loss_today + batch_loss
                 if used + max_loss > daily + CENT:
                     later.append("daily loss: %s already at risk today plus %s for this one = %s, over your %s "
                                  "daily loss limit" % (money(used), money(max_loss), money(used + max_loss),
                                                        money(daily)))
-            cap_t = int(c.get("max_trades_per_day") or 0)
+            cap_t = 0 if delivery else int(c.get("max_trades_per_day") or 0)
             if cap_t and len(entries_today) + batch_entries >= cap_t:
                 later.append("trades: %d entries placed today plus %d passed earlier in this batch, your limit "
                              "is %d a day" % (len(entries_today), batch_entries, cap_t))
-            later.extend(win_reasons)
+            later.extend(market_reasons if delivery else win_reasons)
             if c.get("pdt_guard") and pdt_n >= 3:
                 later.append("pdt: %d day trades in the last 5 business days (%s); a 4th trips the "
                              "pattern-day-trader rule your broker applies (\"pdt_guard\": true)"
@@ -772,7 +806,9 @@ def check(orders, cfg, portfolio=None, prices=None, state=None, today=None, now=
 
         verdict = "BLOCK" if reasons else "PASS"
         if verdict == "PASS":
-            if kind == "entry" and side in ("buy", "sell"):
+            if kind == "entry" and side in ("buy", "sell") and INDIA and plan.get("product") == "delivery":
+                batch_deliveries += 1
+            elif kind == "entry" and side in ("buy", "sell"):
                 batch_entries += 1
                 batch_loss += max_loss or 0.0
             if side == "buy":
