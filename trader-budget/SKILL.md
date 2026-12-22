@@ -175,7 +175,9 @@ the contract note is the final word.
 
 **Delivery (CNC).** A plan with `"product": "delivery"` (from `exit.py swing`) is sized with
 Groww's delivery charges instead: STT 0.1 % on the buy and on the sell, stamp duty 0.015 % on the
-buy, a DP charge of about Rs 20 on the sell (plus GST), brokerage as intraday. There is no
+buy, a DP charge on the sell of Groww's Rs 16.50 (waived on a sell under Rs 100) + CDSL's Rs 3.50,
+plus GST, brokerage as intraday. Override any part with `"delivery_charges": {"dp_broker": 0}`
+and so on (it starts from the delivery table). There is no
 flat-by; the report says the sell-by day and that a gap can open past the stop.
 `delivery_max_loss_per_trade_inr` sets a separate limit for delivery trades if the user wants one.
 

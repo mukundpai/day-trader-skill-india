@@ -344,7 +344,7 @@ CHARGE_TABLES = {
               "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
     "groww_delivery": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_buy_pct": 0.1, "stt_sell_pct": 0.1,
                        "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0,
-                       "dp_sell": 20.0},
+                       "dp_broker": 16.5, "dp_depository": 3.5, "dp_waive_below": 100.0},
 }
 
 
@@ -357,10 +357,20 @@ def charge_rates(cfg, product="intraday"):
     if product == "delivery":
         want = (cfg or {}).get("delivery_charges", "groww_delivery")
     if isinstance(want, dict):
-        base = dict(CHARGE_TABLES.get(str(want.get("table", "groww")).lower(), CHARGE_TABLES["groww"]))
+        dflt = "groww_delivery" if product == "delivery" else "groww"
+        base = dict(CHARGE_TABLES.get(str(want.get("table", dflt)).lower(), CHARGE_TABLES[dflt]))
         base.update({k: float(v) for k, v in want.items() if k in base and _f(v) is not None})
         return base
     return dict(CHARGE_TABLES.get(str(want).strip().lower(), CHARGE_TABLES["groww"]))
+
+
+def dp_charge(sell_value, rates):
+    """The depository (DP) charge on a delivery sell, before GST: Groww's part (Rs 16.50) is waived
+    when the sell is under Rs 100; CDSL's part (Rs 3.50) is not. Intraday tables have none."""
+    broker = rates.get("dp_broker", 0.0)
+    if sell_value < rates.get("dp_waive_below", 0.0):
+        broker = 0.0
+    return broker + rates.get("dp_depository", 0.0)
 
 
 def round_trip_charges(qty, buy, sell, rates):
@@ -372,7 +382,7 @@ def round_trip_charges(qty, buy, sell, rates):
     brokerage = min(cap, bv * rates["brokerage_pct"] / 100.0) + min(cap, sv * rates["brokerage_pct"] / 100.0)
     exchange = (bv + sv) * rates["exchange_pct"] / 100.0
     sebi = (bv + sv) * rates["sebi_pct"] / 100.0
-    dp = rates.get("dp_sell", 0.0)
+    dp = dp_charge(sv, rates)
     gst = (brokerage + exchange + sebi + dp) * rates["gst_pct"] / 100.0
     stt = (sv * rates["stt_sell_pct"] + bv * rates.get("stt_buy_pct", 0.0)) / 100.0
     return round(brokerage + stt + exchange + sebi + bv * rates["stamp_buy_pct"] / 100.0 + gst + dp, 2)

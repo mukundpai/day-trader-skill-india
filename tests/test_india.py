@@ -646,6 +646,20 @@ class Delivery(unittest.TestCase):
         self.assertEqual(hold.charges(28, 391.50, 381.85), 73.23)
         self.assertEqual(check.round_trip_charges(28, 391.50, 381.85, check.charge_rates({}, "delivery")), 73.23)
 
+    def test_the_dp_charge_under_100_rupees(self):
+        # Groww waives its Rs 16.50 on a sell under Rs 100; CDSL's Rs 3.50 + GST stays
+        small = hold.charges(1, 12.10, 12.07)
+        self.assertEqual(small, 4.19)                 # 3.50 + 18 % GST + paise of STT and brokerage
+        t = size.CHARGE_TABLES["groww_delivery"]
+        self.assertEqual(size.dp_charge(99.99, t), 3.5)
+        self.assertEqual(size.dp_charge(100, t), 20.0)
+        self.assertEqual(check.dp_charge(50, check.CHARGE_TABLES["groww_delivery"]), 3.5)
+        self.assertEqual(size.dp_charge(5000, size.CHARGE_TABLES["groww"]), 0.0)      # intraday: no DP
+
+    def test_a_delivery_override_starts_from_the_delivery_table(self):
+        r = size.charge_rates({"charges": "groww", "delivery_charges": {"dp_broker": 0}}, "delivery")
+        self.assertEqual((r["stt_buy_pct"], r["dp_broker"], r["dp_depository"]), (0.1, 0.0, 3.5))
+
     def test_size_check_and_sheet(self):
         self.plan()
         code, out, err = run(size, ["--write", "--now", "2026-12-18 15:10"])

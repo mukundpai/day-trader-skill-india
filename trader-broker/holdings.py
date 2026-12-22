@@ -34,10 +34,11 @@ CHART = "https://query1.finance.yahoo.com/v8/finance/chart/%s?range=6mo&interval
 
 # Groww delivery (CNC) charges, as in trader-budget/size.py: brokerage 0.1 % or Rs 20 an order,
 # whichever is lower; STT 0.1 % on the buy and the sell; NSE transaction charge 0.00297 %; SEBI
-# 0.0001 %; stamp duty 0.015 % on the buy; DP charge about Rs 20 a sell; GST 18 % on brokerage,
+# 0.0001 %; stamp duty 0.015 % on the buy; DP charge on a sell of Groww Rs 16.50 (waived under
+# Rs 100) + CDSL Rs 3.50; GST 18 % on brokerage,
 # transaction, SEBI and DP. The contract note is the final word.
 DELIVERY = {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_buy_pct": 0.1, "stt_sell_pct": 0.1,
-            "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0, "dp_sell": 20.0}
+            "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0, "dp_broker": 16.5, "dp_depository": 3.5, "dp_waive_below": 100.0}
 
 
 class HoldingsError(Exception):
@@ -145,6 +146,15 @@ def norm(sym):
     return s if s.endswith((".NS", ".BO")) else s + ".NS"
 
 
+def dp_charge(sell_value, rates):
+    """The depository (DP) charge on a delivery sell, before GST: Groww's part (Rs 16.50) is waived
+    when the sell is under Rs 100; CDSL's part (Rs 3.50) is not. Intraday tables have none."""
+    broker = rates.get("dp_broker", 0.0)
+    if sell_value < rates.get("dp_waive_below", 0.0):
+        broker = 0.0
+    return broker + rates.get("dp_depository", 0.0)
+
+
 def charges(qty, buy, sell, rates=DELIVERY):
     """Round-trip delivery charges for qty bought at buy and sold at sell (2 decimals)."""
     bv, sv = qty * float(buy), qty * float(sell)
@@ -154,7 +164,7 @@ def charges(qty, buy, sell, rates=DELIVERY):
     exchange = (bv + sv) * rates["exchange_pct"] / 100.0
     sebi = (bv + sv) * rates["sebi_pct"] / 100.0
     stamp = bv * rates["stamp_buy_pct"] / 100.0
-    dp = rates.get("dp_sell", 0.0)
+    dp = dp_charge(sv, rates)
     gst = (brokerage + exchange + sebi + dp) * rates["gst_pct"] / 100.0
     return round(brokerage + stt + exchange + sebi + stamp + dp + gst, 2)
 

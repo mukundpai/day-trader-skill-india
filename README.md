@@ -249,7 +249,9 @@ python3 trader-broker/holdings.py check                  # once a day, after the
 What is different from intraday:
 
 - **Charges.** Delivery pays STT of 0.1 % on the buy and on the sell (four times intraday's), stamp
-  duty of 0.015 % on the buy and about Rs 20 + GST in depository charges on every sell. A Rs 11,000
+  duty of 0.015 % on the buy and a depository (DP) charge on every sell: Groww's Rs 16.50 + CDSL's
+  Rs 3.50 + GST, about Rs 23.60 (Groww waives its part on a sell under Rs 100). Intraday trades and
+  buys never pay it, and it shows on the contract note, not the order screen. A Rs 11,000
   round trip costs about Rs 75: aim for moves big enough to carry that, which is why the target is 2R.
 - **Overnight gaps.** The stock can open below your stop the next morning, and the loss can be
   bigger than planned. A GTT stop-loss sells at the next price it can, not at your price.

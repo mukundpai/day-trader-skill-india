@@ -133,11 +133,11 @@ CHARGE_TABLES = {
     "groww": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_sell_pct": 0.025, "exchange_pct": 0.00297,
               "sebi_pct": 0.0001, "stamp_buy_pct": 0.003, "gst_pct": 18.0},
     # Delivery (CNC), held overnight: STT 0.1 % on the buy AND the sell, stamp duty 0.015 % on the
-    # buy, and a depository (DP) charge on each sell of about Rs 20 a stock a day (Groww Rs 16.50 +
-    # CDSL Rs 3.50), with GST on it. Brokerage as intraday.
+    # buy, and a depository (DP) charge on each sell: Groww Rs 16.50 (waived on a sell under Rs 100) +
+    # CDSL Rs 3.50, with GST on it. Brokerage as intraday. Delivery buys and intraday never pay DP.
     "groww_delivery": {"brokerage_pct": 0.1, "brokerage_max": 20.0, "stt_buy_pct": 0.1, "stt_sell_pct": 0.1,
                        "exchange_pct": 0.00297, "sebi_pct": 0.0001, "stamp_buy_pct": 0.015, "gst_pct": 18.0,
-                       "dp_sell": 20.0},
+                       "dp_broker": 16.5, "dp_depository": 3.5, "dp_waive_below": 100.0},
 }
 
 
@@ -377,7 +377,8 @@ def charge_rates(cfg, product="intraday"):
     if want in (None, False, "none", "off", ""):
         return None
     if isinstance(want, dict):
-        base = dict(CHARGE_TABLES.get(str(want.get("table", "groww")).lower(), CHARGE_TABLES["groww"]))
+        dflt = "groww_delivery" if product == "delivery" else "groww"
+        base = dict(CHARGE_TABLES.get(str(want.get("table", dflt)).lower(), CHARGE_TABLES[dflt]))
         for k, v in want.items():
             if k in base and _f(v) is not None:
                 base[k] = _f(v)
@@ -386,6 +387,15 @@ def charge_rates(cfg, product="intraday"):
     if table is None:
         raise SizeError("\"charges\": %r is not one I know: use \"groww\", \"none\" or a table of rates" % want)
     return dict(table)
+
+
+def dp_charge(sell_value, rates):
+    """The depository (DP) charge on a delivery sell, before GST: Groww's part (Rs 16.50) is waived
+    when the sell is under Rs 100; CDSL's part (Rs 3.50) is not. Intraday tables have none."""
+    broker = rates.get("dp_broker", 0.0)
+    if sell_value < rates.get("dp_waive_below", 0.0):
+        broker = 0.0
+    return broker + rates.get("dp_depository", 0.0)
 
 
 def round_trip_charges(qty, buy, sell, rates):
@@ -402,7 +412,7 @@ def round_trip_charges(qty, buy, sell, rates):
     stamp = bv * rates["stamp_buy_pct"] / 100.0
     gst = (brokerage + exchange + sebi) * rates["gst_pct"] / 100.0
     stt += bv * rates.get("stt_buy_pct", 0.0) / 100.0
-    dp = rates.get("dp_sell", 0.0)
+    dp = dp_charge(sv, rates)
     gst += dp * rates["gst_pct"] / 100.0
     out = {"brokerage": brokerage, "stt": stt, "exchange": exchange, "sebi": sebi, "stamp": stamp, "gst": gst,
            "dp": dp}
