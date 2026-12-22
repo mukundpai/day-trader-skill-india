@@ -117,6 +117,78 @@ Capital
 then set the stop-loss and the target; if the app offers stop-loss and target on the intraday
 order, use them. A trade the risk check blocks says **SKIP IT** and why.
 
+## How to use this for a trade
+
+One trade from start to finish, with ₹15,000 and a ₹500 limit a trade. You type the words in
+quotes to Claude; everything in the Groww app you do yourself. Nothing here ever places an order.
+
+**Once, before your first day**
+
+1. Copy `trader-budget/config.india.example.json` to `trader/config.json` and set your own
+   numbers: `budget`, `max_loss_per_trade_inr`, `max_daily_loss_inr`, `max_trades_per_day`.
+2. Check two things in the Groww app: your intraday brokerage rate (the tools assume 0.1 % or
+   ₹20 an order, whichever is lower) and the time Groww squares off open intraday trades. If it
+   is before 3:15 PM, set `flat_by` earlier.
+3. Keep `"paper": true` and paper-trade for a few weeks: write down every trade the sheet gives you
+   and what happened, without real money.
+
+**Before 9:15: the homework**
+
+4. "Scan the Nifty 50": the stocks with a daily setup (20-day breakout, flag, oversold bounce).
+5. "Any news on these?": results, deals and headlines. Skip a stock with results or big news
+   today; it can gap through any stop.
+6. "Open my dashboard" (`python3 trader-broker/dashboard.py serve --open`) and leave it open.
+
+**9:15 to 9:30: hands off**
+
+7. The first 15 minutes set the opening range. No trades. Watch.
+
+**9:30 to 14:45: find one trade**
+
+8. "Scan for opening-range breakouts": the stocks that closed above their opening range, each
+   marked with, against or mixed against the daily trend. Prefer **with the daily trend**.
+9. "Check HINDPETRO.NS": the entry trigger. Wait for **TRIGGERED**; do not buy ahead of it.
+10. "Plan the exit": the stop-loss (opening-range midpoint by default) and the target (2R by
+    default), on the NSE price grid.
+11. "Run the Time Machine": how often the target came first, how often the stop did, and the
+    average result **after charges**. If it says "close to a coin flip" or the charges eat the edge,
+    skip it. Skipping is a good trade too.
+12. "Size it and check it": the shares, the capital, the rupees at risk with Groww's charges
+    included, and **PASS** or **BLOCK**. A BLOCK is final: do not change your limits to get a PASS.
+
+**Place it in Groww (by hand)**
+
+13. "Show today's sheet". In the Groww app: Buy, **Intraday**, the shares on the sheet, market
+    (or the limit on the sheet).
+14. As soon as it fills, set the **stop-loss** and the **target** from the sheet. Never hold a
+    trade without the stop-loss in place.
+15. Tell Claude the fill: "bought 9 at 392.25". The sheet, the dashboard and today's limits update.
+
+**While it is open**
+
+16. "Set alerts from the plan": stop, target and the 15:15 flat-by alert.
+17. "Trail my stop" (`python3 trader-exit/exit.py trail`) every few bars. When it says **MOVE THE
+    STOP**, modify the stop-loss in Groww to the new price (breakeven at 1R, trailing from 2R).
+    Only ever move a stop up, never down, never further away.
+
+**The exit**
+
+18. The trade ends at the stop-loss, at the target, or at **15:15**, whichever comes first. At
+    15:15 close whatever is still open, win or lose. No overnight holds.
+19. Tell Claude the exit price, so today's loss limit and trade count stay right.
+
+**When to stop for the day**
+
+- Two losing trades at ₹500 each hit the ₹1,000 daily limit: the tools block the next trade.
+  Close the app.
+- After 14:45: no new trades.
+- Any day you feel the urge to win it back: stop.
+
+**After the close**
+
+20. Look at the sheet: what you planned, what you did, what it cost after charges. Keep a simple
+    journal. Change your capital only after weeks of results, never after one good day.
+
 ## A trading day on Indian time
 
 <p align="center"><img src=".github/assets/day.svg" alt="The NSE day in IST: pre-open, the 9:15 to 9:30 opening range, entries from 9:30 to 14:45, flat by 15:15, brokers' MIS square-off around 3:20, close at 3:30" width="100%"></p>
@@ -491,3 +563,27 @@ tests/              unittest suite + offline fixtures (test_india.py: the NSE ed
 MIT. Made by [Jake Schincariol](https://opusjake.ai). India edition (NSE hours, holidays, symbols,
 rupees, the Groww trade sheet) by [mukundpai](https://github.com/mukundpai), adapted from his
 MIT-licensed original.
+
+## Disclaimer
+
+**This project is for education and research only. It is not investment, trading, tax or legal
+advice, and nothing in it is a recommendation to buy or sell any security.**
+
+- The author is not a SEBI-registered investment adviser or research analyst. Scan results, setups,
+  stops, targets, odds and example trades (including any stock named on this page or in a video)
+  are the output of rules applied to past prices, not advice or predictions.
+- **Trading involves substantial risk of loss.** Intraday trading can lose money quickly, and you
+  can lose more than you planned: a stop-loss is an order, not a guarantee, and a gap or a fast
+  market can fill past it. SEBI's own study found that about 7 in 10 individual intraday traders in
+  the equity cash segment lost money. Past results, simulated or real, do not promise future
+  results.
+- Prices come from free, unofficial, delayed sources (Yahoo Finance and public NSE files) and can
+  be late, missing or wrong. Brokerage, statutory charges, tick sizes, holidays and broker rules
+  change; check them with your broker and the exchange. Your contract note is the final word.
+- The tools never place an order. Every trade you place, and every rupee you risk, is your own
+  decision and your own responsibility. Taxes on trading profits are yours to work out with a
+  qualified professional.
+- The software is provided "as is", without warranty of any kind, under the MIT licence. The
+  authors and contributors are not liable for any loss arising from its use.
+
+If you are not sure whether trading is right for you, speak to a SEBI-registered adviser first.
