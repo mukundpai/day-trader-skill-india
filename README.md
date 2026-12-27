@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-374%20offline-2fbf71?style=for-the-badge" alt="374 offline tests">
+  <img src="https://img.shields.io/badge/tests-384%20offline-2fbf71?style=for-the-badge" alt="384 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -291,6 +291,43 @@ the stock's own bars at that time of day over its last 60 NSE sessions. Then it 
 rule on those 60 real days. It tells you how often the target came first, how often the stop came
 first, and when the answer is close to a coin flip, it says so. That is the point: a good tool also
 tells you which trades are not worth your money. The numbers in the picture are an example run.
+
+## Backtest the rules before you trust them
+
+The Time Machine tests one trade. `backtest.py` tests **the whole system**: every signal over many
+past sessions, with your Rs 15,000, your limits and Groww's charges, one trade after another, and
+it is honest about the result.
+
+```bash
+python3 trader-timemachine/backtest.py orb --compare --days 0      # intraday, the last ~60 sessions
+python3 trader-timemachine/backtest.py swing --compare --years 2   # delivery, two years of daily bars
+```
+
+What it found on real Nifty 50 bars (run on 27 Dec 2026, Rs 15,000, Rs 500 max loss):
+
+| rules | trades | won | before charges | charges | after charges |
+| --- | --- | --- | --- | --- | --- |
+| intraday breakout, as built (Sep to Dec 2026) | 180 | 31 % | -Rs 187 | Rs 2,662 | **-Rs 2,848** |
+| intraday + daily trend + Nifty above its open | 101 | 31 % | -Rs 233 | Rs 1,655 | **-Rs 1,888** |
+| delivery breakout, as built (Dec 2024 to Dec 2026) | 154 | 33 % | -Rs 2,840 | Rs 6,564 | **-Rs 9,404** |
+| delivery breakout + daily trend + Rs 3,000 minimum | 126 | 41 % | -Rs 493 | Rs 5,740 | **-Rs 6,232** |
+
+**None of these made money.** The intraday entries are close to break-even before charges, so at
+Rs 15,000 the charges are what loses; the delivery breakouts lose before charges too, and the
+charges (about Rs 43 a trade) make it worse. That is exactly why to backtest before trading: it tells you which rules
+not to put money behind. Use it to test changes (a later entry, a wider target, fewer trades)
+before they cost you anything. History, not a forecast.
+
+## What do I hold, and how risky is it?
+
+```bash
+python3 trader-broker/holdings.py risk --add SILVERBEES:7 --add PINELABS:6:150 --add LUMINO:7
+```
+
+A risk X-ray of your holdings, including ones bought outside this system: how much each one swings,
+its share of the portfolio's risk, which ones move together (a silver ETF and a gold ETF are close
+to one bet), a typical and a worst day in rupees, the loss if every stop is hit, and which
+holdings have no stop at all.
 
 ## Your starter config
 
@@ -591,11 +628,11 @@ trader-scanner/     SKILL.md, scan.py, lists/nifty50.txt, lists/banknifty.txt
 trader-news/        SKILL.md, news.py
 trader-entry/       SKILL.md, entry.py
 trader-exit/        SKILL.md, exit.py
-trader-timemachine/ SKILL.md, timemachine.py
+trader-timemachine/ SKILL.md, timemachine.py, backtest.py (the whole system over past sessions)
 trader-risk/        SKILL.md, check.py
 trader-budget/      SKILL.md, size.py, config.example.json, config.india.example.json,
                     targets.example.json
-trader-broker/      SKILL.md, ticket.py, dashboard.py, holdings.py (delivery trades),
+trader-broker/      SKILL.md, ticket.py, dashboard.py, holdings.py (delivery trades, risk X-ray),
                     claude_desktop_config.example.json
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json

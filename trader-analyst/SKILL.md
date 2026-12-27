@@ -145,6 +145,24 @@ python3 "${CLAUDE_SKILL_DIR}/facts.py" INFY.NS --metrics trader/metrics.json
   (60 for the March quarter). Find the board meeting date in `/trader-news`
   headlines or the company's NSE announcements, and say where it came from.
 
+### Bull, bear and risk review
+
+When the user asks "study this stock", "should I look at X", "bull and bear case", or "review
+this IPO", give three short voices, each built only from what the tools returned (this
+skill's numbers, `/trader-news` headlines, the chart from `/trader-scanner` or
+`/trader-exit swing`, NSE bulk and block deals from `/trader-pelosi`):
+
+1. **Bull**: the strongest honest case for the stock, with the numbers behind it.
+2. **Bear**: the strongest case against: slowing growth, margins, valuation, debt, what the
+   chart says (under its averages, new lows), who sold big.
+3. **Risk officer**: what would hurt a trade in it with this user's limits: regulation, results
+   date, a lock-in ending (an IPO's anchor shares unlock 30 and 90 days after allotment),
+   thin history (under 20 daily bars: no swing plan yet), gap risk, charges at their size.
+
+End with **what would change the view** (a level on the chart, a number in the next results),
+never with "buy" or "sell". Each voice cites where its facts came from; a claim no tool
+returned is labelled as general knowledge or left out. Not financial advice.
+
 ## Safety
 
 Education and tooling, not financial advice. This skill only reads filings.

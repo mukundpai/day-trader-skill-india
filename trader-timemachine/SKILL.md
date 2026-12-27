@@ -12,7 +12,10 @@ description: >-
   "replay this trade", "what are the odds", "simulate this trade", "monte
   carlo", "backtest this setup", "how often does this hit the target", "is
   this a coin flip", or after /trader-exit writes a plan, before
-  /trader-budget.
+  /trader-budget. In India mode it also backtests the whole system over past
+  sessions, after Groww's charges (backtest.py): "backtest my rules", "would
+  this have made money", "test the strategy on the last 3 months", "backtest
+  delivery trades".
 argument-hint: "[path to plan.json, or TICKER]"
 ---
 
@@ -166,6 +169,38 @@ After the odds it prints the cost of one round trip on Groww in R, for the size 
 would most likely pick (your `max_order_inr` and `max_loss_per_trade_inr`), and the average R
 after charges, for the replays and for the history. When the charges turn a positive average R
 negative, say so plainly: the trade has no edge after costs.
+
+### Backtest: the whole system over past sessions
+
+The Time Machine tests one trade; `backtest.py` tests **the rules**: every signal over many past
+sessions, with the user's capital, limits and Groww's charges, one trade after another.
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/backtest.py" orb --compare --days 0        # intraday, ~60 sessions, Nifty 50
+python3 "${CLAUDE_SKILL_DIR}/backtest.py" swing --compare --years 2     # delivery, daily bars
+python3 "${CLAUDE_SKILL_DIR}/backtest.py" orb --trend --index-filter -v # one variant, every trade
+```
+
+- `orb`: the 9:15 to 9:30 range, entry on the first 5-minute close above it (9:35 to
+  `no_entries_after`), stop at the range middle (`--stop or_low` for the low), target `--target`
+  R (2), flat by 15:15, at most `max_trades_per_day`, stopping at `max_daily_loss_inr`. A bar that
+  touches both the stop and the target counts as the stop. Capital in an open trade is not
+  available to the next one.
+- `swing`: a 20-day closing-high breakout (`--setup reclaim`: back above the 20-day average),
+  bought at the next session's open, stop one tick under the 10-day low, target 2R, sold at the
+  close after `--hold-days` (10); a gap through the stop or the target sells at that day's open.
+  At most `max_open_deliveries` (3) at once, sharing the budget. Groww's delivery charges.
+- Filters: `--trend` (with the daily trend), `--index-filter` (orb: the Nifty 50 above its open
+  at the breakout), `--min-order X`. `--compare` runs the rules with and without each.
+- Yahoo keeps about 60 days of 5-minute bars: `--save DIR` stores what was fetched, `--offline
+  DIR` reruns from it, so a weekly save builds a longer intraday history.
+- It prints, per variant: trades, wins, the result before charges, the charges, the result after
+  charges, average win and loss, average R, profit factor and the worst drop from a high point,
+  then a verdict. Fewer than 40 intraday or 30 delivery trades is too few to judge either way:
+  say so. When the result before charges is near zero and the charges make it negative, say
+  plainly that at this size the costs are the problem, not the entries.
+- Read the result as history, not a promise. Never pick the best variant of a short stretch and
+  call it proven; never present a backtest as a reason to put in more money.
 
 ## Safety
 
