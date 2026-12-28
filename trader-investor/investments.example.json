@@ -1,0 +1,13 @@
+{
+  "_comment": "Your long-term portfolio for invest.py review. Copy to trader/investments.json. invested and value are rupees from your app; sip_monthly is the SIP a month; first_buy is the date of the first SIP (for the short-term tax note). A multi-asset or hybrid fund can carry its factsheet split: equity_pct, debt_pct, gold_pct, silver_pct. category is one of: index, large cap, flexi cap, multi cap, large and mid, focused, elss, value, mid cap, small cap, thematic, sectoral, multi asset, hybrid, gold, silver, debt, stock. The numbers below are an example, not a recommendation.",
+  "holdings": [
+    {"name": "Example Nifty 50 Index Fund", "category": "index", "invested": 60000, "value": 64500, "sip_monthly": 3000, "first_buy": "2024-04-05"},
+    {"name": "Example Flexi Cap Fund", "category": "flexi cap", "invested": 40000, "value": 43200, "sip_monthly": 2000, "first_buy": "2024-04-05"},
+    {"name": "Example Mid Cap Fund", "category": "mid cap", "invested": 30000, "value": 31800, "sip_monthly": 1500, "first_buy": "2024-10-05"},
+    {"name": "Example Technology Fund", "category": "thematic", "invested": 15000, "value": 16900, "sip_monthly": 1000, "first_buy": "2025-06-05"},
+    {"name": "Example Multi Asset Fund", "category": "multi asset", "invested": 20000, "value": 21000, "sip_monthly": 1000,
+     "first_buy": "2025-01-05", "equity_pct": 55, "debt_pct": 25, "gold_pct": 15, "silver_pct": 5},
+    {"name": "GOLDBEES", "category": "gold", "invested": 5000, "value": 5600}
+  ],
+  "targets": {"core": 50, "mid_small": 20, "themes": 10, "commodities": 10, "debt": 10}
+}
