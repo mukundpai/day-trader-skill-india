@@ -321,7 +321,7 @@ before they cost you anything. History, not a forecast.
 ## What do I hold, and how risky is it?
 
 ```bash
-python3 trader-broker/holdings.py risk --add SILVERBEES:7 --add PINELABS:6:150 --add LUMINO:7
+python3 trader-broker/holdings.py risk --add GOLDBEES:20 --add ITC.NS:15:290 --add SILVERBEES:10
 ```
 
 A risk X-ray of your holdings, including ones bought outside this system: how much each one swings,

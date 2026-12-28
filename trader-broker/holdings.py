@@ -555,7 +555,7 @@ def _main(argv=None):
     p.add_argument("--now")
     p = sub.add_parser("risk", help="a risk X-ray of what you hold")
     p.add_argument("--add", action="append", metavar="SYMBOL:QTY[:STOP]",
-                   help="a holding outside this system, e.g. SILVERBEES:7 (repeatable)")
+                   help="a holding outside this system, e.g. GOLDBEES:20 (repeatable)")
     p.add_argument("--offline", metavar="PATH", help="a folder of SYMBOL.json daily charts")
     p.add_argument("--json", action="store_true")
     a = ap.parse_args(argv)

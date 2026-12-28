@@ -275,7 +275,7 @@ python3 "${CLAUDE_SKILL_DIR}/holdings.py" list
 
 ```bash
 python3 "${CLAUDE_SKILL_DIR}/holdings.py" risk
-python3 "${CLAUDE_SKILL_DIR}/holdings.py" risk --add SILVERBEES:7 --add PINELABS:6:150 --add LUMINO:7
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" risk --add GOLDBEES:20 --add ITC.NS:15:290 --add SILVERBEES:10
 ```
 
 For the open holdings (plus any bought outside this system, `--add SYMBOL:QTY[:STOP]`), on the
