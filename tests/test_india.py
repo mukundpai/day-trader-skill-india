@@ -44,6 +44,7 @@ deals = load("trader-pelosi", "deals")
 dash = load_india("trader-broker", "dashboard")
 hold = load_india("trader-broker", "holdings")
 bt = load_india("trader-timemachine", "backtest")
+inv = load("trader-investor", "invest")
 ALL = (alerts, scan, entry, exit_, tm, size, check, ticket, news)
 
 
@@ -899,6 +900,115 @@ class RiskXray(unittest.TestCase):
         days = [datetime.date(2026, 10, 1) + datetime.timedelta(days=i) for i in range(10)]
         with self.assertRaises(hold.HoldingsError):
             hold.risk_xray([{"symbol": "A", "qty": 1}], {"A": {d: 1.0 + i for i, d in enumerate(days)}})
+
+
+class Investor(unittest.TestCase):
+    """The long-term side: SIP backtests and the portfolio review."""
+
+    def asset(self, kind="fund", start=datetime.date(2024, 1, 1), days=800, growth=0.0004, div=None):
+        px, d, p = {}, start, 100.0
+        while len(px) < days:
+            if d.weekday() < 5:
+                px[d] = round(p, 4)
+                p *= 1 + growth
+            d += datetime.timedelta(days=1)
+        return {"name": "X", "kind": kind, "px": px, "div": div or {}}
+
+    def test_xirr_of_a_known_return(self):
+        f = [(datetime.date(2025, 1, 1), -100.0), (datetime.date(2026, 1, 1), 110.0)]
+        self.assertAlmostEqual(inv.xirr(f), 0.10, places=4)
+        self.assertIsNone(inv.xirr([(datetime.date(2025, 1, 1), -100.0)]))
+
+    def test_a_flat_fund_returns_what_went_in(self):
+        a = self.asset(growth=0.0)
+        r = inv.sip(a, 5000, (2024, 1), 24)
+        self.assertEqual((r["months"], r["invested"], r["value"], r["charges"]), (24, 120000.0, 120000.0, 0.0))
+        self.assertAlmostEqual(r["xirr_pct"], 0.0, places=3)
+
+    def test_a_rising_fund_and_the_step_up(self):
+        a = self.asset()
+        r = inv.sip(a, 5000, (2024, 1), 24)
+        self.assertGreater(r["value"], r["invested"])
+        self.assertGreater(r["xirr_pct"], 9.0)                  # about 0.04 % a trading day, ~10 % a year
+        s = inv.sip(a, 5000, (2024, 1), 24, step_up=10)
+        self.assertEqual(s["invested"], 5000 * 12 + 5500 * 12)
+
+    def test_shares_buy_whole_units_and_pay_charges(self):
+        a = self.asset(kind="shares", growth=0.0)
+        r = inv.sip(a, 1000, (2024, 1), 3)    # Rs 100 a share: 9, then 10 and 10 as the leftover carries over
+        self.assertEqual(r["charges"], round(inv.buy_charges(900.0) + 2 * inv.buy_charges(1000.0), 2))
+        self.assertAlmostEqual(r["value"], 3000 - r["charges"], places=2)  # flat price: cash + shares, less charges
+
+    def test_dividends_are_reinvested(self):
+        a = self.asset(kind="index", growth=0.0)
+        d = sorted(a["px"])[100]
+        with_div = dict(a, div={d: 5.0})                          # 5 % paid once
+        r0, r1 = inv.sip(a, 1000, (2024, 1), 12), inv.sip(with_div, 1000, (2024, 1), 12)
+        self.assertGreater(r1["value"], r0["value"])
+
+    def test_nav_files(self):
+        rows = inv.nav_series({"data": [{"date": "28-12-2026", "nav": "101.5"}, {"date": "27-12-2026", "nav": "x"}]})
+        self.assertEqual(rows, {datetime.date(2026, 12, 28): 101.5})
+        d = tempfile.mkdtemp()
+        try:
+            p = os.path.join(d, "navs.csv")
+            with open(p, "w") as fh:
+                fh.write("Date,NAV\n2026-12-01,100\n2026-12-02,101\n")
+            px, _ = inv.read_nav_file(p)
+            self.assertEqual(px[datetime.date(2026, 12, 2)], 101.0)
+        finally:
+            shutil.rmtree(d)
+
+    def holdings(self):
+        return [{"name": "Multi", "category": "multi asset", "invested": 50000, "value": 50000},
+                {"name": "Mid", "category": "Mid Cap Fund", "invested": 40000, "value": 40000},
+                {"name": "Tech", "category": "thematic", "invested": 30000, "value": 35000, "first_buy": "2026-06-01"},
+                {"name": "Infra", "category": "Sectoral - Infrastructure", "invested": 30000, "value": 30000}]
+
+    def test_the_review_mix_and_flags(self):
+        x = inv.review(self.holdings(), monthly=6000, today=datetime.date(2026, 12, 28))
+        self.assertEqual(x["share"]["themes"], round(100 * 65000 / 155000, 1))
+        self.assertEqual(x["mix"]["core"], 25000.0)              # half of the multi-asset fund, the typical split
+        self.assertEqual(x["default_split"], ["Multi"])
+        self.assertTrue(any("Themes and sectors" in f for f in x["flags"]))
+        self.assertTrue(any("Core holdings" in f for f in x["flags"]))
+        self.assertEqual(sum(x["next_sip"].values()), 6000)
+        self.assertNotIn("themes", x["next_sip"])               # no new money into what is already too big
+        self.assertEqual(max(x["next_sip"], key=x["next_sip"].get), "core")
+        self.assertTrue(any("Tech" in t and "1,000" in t for t in x["tax"]))   # 20 % of the Rs 5,000 gain
+
+    def test_the_factsheet_split_and_bad_input(self):
+        h = [{"name": "Multi", "category": "multi asset", "invested": 100, "value": 100,
+              "equity_pct": 60, "debt_pct": 20, "gold_pct": 15, "silver_pct": 5}]
+        x = inv.review(h)
+        self.assertEqual((x["mix"]["core"], x["mix"]["debt"], x["mix"]["commodities"], x["default_split"]),
+                         (60.0, 20.0, 20.0, []))
+        with self.assertRaises(inv.InvestError):
+            inv.review([{"name": "?", "category": "crypto", "invested": 1, "value": 1}])
+
+    def test_the_commands(self):
+        d = tempfile.mkdtemp()
+        try:
+            doc = {"data": [{"date": day.strftime("%d-%m-%Y"), "nav": str(100 + i * 0.05)}
+                            for i, day in enumerate(sorted(self.asset()["px"]))]}
+            with open(os.path.join(d, "fund-123.json"), "w") as fh:
+                json.dump(doc, fh)
+            code, out, err = run(inv, ["sip", "fund:123", "--monthly", "5000", "--months", "24", "--offline", d])
+            self.assertEqual(code, 0, err)
+            self.assertIn("SIP of \u20b95,000 a month", out)
+            self.assertIn("Under 3 years of SIP is too short", out)
+            code, out, err = run(inv, ["review", "--file", os.path.join(d, "none.json"), "--monthly", "5000",
+                                       "--add", "Idx|index|10000|11000", "--add", "Tech|thematic|10000|12000"])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Your next SIPs", out)
+            code, out, err = run(inv, ["review", "--file", os.path.join(ROOT, "trader-investor",
+                                                                         "investments.example.json")])
+            self.assertEqual(code, 0, err)
+            code, _, err = run(inv, ["review", "--file", os.path.join(d, "none.json")])
+            self.assertEqual(code, 1)
+            self.assertIn("no holdings", err)
+        finally:
+            shutil.rmtree(d)
 
 
 class RupeeKeys(unittest.TestCase):

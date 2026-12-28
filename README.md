@@ -8,7 +8,7 @@
   <img src="https://img.shields.io/badge/market-NSE%20%C2%B7%20IST-ff9933?style=for-the-badge" alt="Market: NSE, IST">
   <img src="https://img.shields.io/badge/python-3.8%2B-5aa9ff?style=for-the-badge" alt="Python 3.8+">
   <img src="https://img.shields.io/badge/dependencies-none-2fbf71?style=for-the-badge" alt="No dependencies">
-  <img src="https://img.shields.io/badge/tests-384%20offline-2fbf71?style=for-the-badge" alt="384 offline tests">
+  <img src="https://img.shields.io/badge/tests-393%20offline-2fbf71?style=for-the-badge" alt="393 offline tests">
   <img src="https://img.shields.io/badge/paper%20trading-default-f5c04a?style=for-the-badge" alt="Paper trading by default">
   <img src="https://img.shields.io/badge/license-MIT-94a0b8?style=for-the-badge" alt="MIT license">
 </p>
@@ -223,6 +223,7 @@ quotes to Claude; everything in the Groww app you do yourself. Nothing here ever
 | | `/trader-alerts` | Price Alerts | NSE clock, stop, target, flat-by alert |
 | | `/trader-analyst` | Earnings Analyst | quarterly results in Rs crore, India's April to March year, NSE / BSE links |
 | | `/trader-pelosi` | Big Money Tracker | NSE bulk and block deals: who bought or sold big today |
+| | `/trader-investor` | Long-term Investor | SIP backtests in rupees, a yearly mutual fund review, where the next SIPs go |
 
 ## Delivery trades (hold for days)
 
@@ -328,6 +329,33 @@ A risk X-ray of your holdings, including ones bought outside this system: how mu
 its share of the portfolio's risk, which ones move together (a silver ETF and a gold ETF are close
 to one bet), a typical and a worst day in rupees, the loss if every stop is hit, and which
 holdings have no stop at all.
+
+## Long-term investing: SIPs and your mutual funds
+
+Trading is the fast side. Most wealth is built on the slow side: SIPs held for years.
+`/trader-investor` covers that, with real data and honest caveats.
+
+```bash
+# what a SIP would have become: shares, ETFs, the index or mutual funds, side by side
+python3 trader-investor/invest.py sip NIFTYBEES.NS JUNIORBEES.NS GOLDBEES.NS --monthly 5000 --months 60
+python3 trader-investor/invest.py funds "midcap" --direct --growth        # a fund's scheme code
+python3 trader-investor/invest.py sip fund:CODE fund:CODE --monthly 5000 --months 36 --step-up 10
+
+# a yearly review of what you hold, and where the next SIPs should go
+python3 trader-investor/invest.py review --monthly 6000 \
+  --add "Index Fund|index|60000|64000" --add "Tech Fund|thematic|30000|35000" --add "Infra Fund|sectoral|30000|30500"
+```
+
+- **SIP backtest:** invested, value now, the **XIRR** (your yearly return, counting when each SIP
+  went in) and the worst dip on the way, with dividends reinvested and Groww's buy charges on
+  shares. A 10-year Nifty 50 SIP (NIFTYBEES, Rs 5,000 a month, stepped up 10 % a year) made
+  about 11 % a year to Dec 2026.
+- **Review:** the mix (core, mid and small cap, themes and sectors, gold and silver, debt, direct
+  stocks; multi-asset funds split into their parts), what is too concentrated, the tax if you sold
+  now, and how to split your **next** SIPs toward a sensible mix **without selling anything**.
+- Or share a screenshot of your mutual funds with Claude and ask "review my funds".
+
+It never names a fund to buy or changes a SIP: you do that in the app. History, not a forecast.
 
 ## Your starter config
 
@@ -637,6 +665,7 @@ trader-broker/      SKILL.md, ticket.py, dashboard.py, holdings.py (delivery tra
 trader-alerts/      SKILL.md, alerts.py, alerts.example.json
 trader-analyst/     SKILL.md, facts.py, metrics.example.json
 trader-pelosi/      SKILL.md, ptr.py, deals.py (India: NSE bulk and block deals)
+trader-investor/    SKILL.md, invest.py (SIP backtests, the long-term review), investments.example.json
 tests/              unittest suite + offline fixtures (test_india.py: the NSE edition)
 .github/assets/     the animated SVGs and the dashboard picture on this page
 ```
