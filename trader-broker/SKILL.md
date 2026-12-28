@@ -15,7 +15,8 @@ description: >-
   "close my position", "flatten", "get me out", "connect Alpaca", "set up
   paper trading", or after /trader-risk passes. In India mode it also keeps
   delivery holdings: "what am I holding", "check my holdings", "I sold
-  HINDPETRO", "record my delivery buy" (holdings.py).
+  HINDPETRO", "record my delivery buy", and X-rays their risk: "how risky
+  is my portfolio", "X-ray my holdings" (holdings.py).
 argument-hint: "[order number]"
 ---
 
@@ -269,6 +270,23 @@ python3 "${CLAUDE_SKILL_DIR}/holdings.py" list
   as it is; the user changes the GTT or sells in the app themselves.
 - `close` records the sale: days held, the result before and after charges, and R.
 - The dashboard shows a **Delivery holdings** panel with the same actions.
+
+### Risk X-ray of what they hold
+
+```bash
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" risk
+python3 "${CLAUDE_SKILL_DIR}/holdings.py" risk --add GOLDBEES:20 --add ITC.NS:15:290 --add SILVERBEES:10
+```
+
+For the open holdings (plus any bought outside this system, `--add SYMBOL:QTY[:STOP]`), on the
+last 6 months of daily closes: each holding's value, weight, how much it swings in a year, and
+its **share of the portfolio's risk** (weight x covariance with the portfolio / the portfolio's
+variance; the shares add up to 100 %), the pairs that **move together** (correlation 0.6 or
+more: closer to one bigger bet than two), a typical day and the worst day in rupees at today's
+sizes, the loss if every stop is hit, and which holdings **have no stop**. Use it when the user
+asks "how risky is my portfolio", "what am I exposed to", "X-ray my holdings", or shares a
+screenshot of their holdings. Read it out plainly; a holding with no stop has no limit on its
+loss.
 
 Zerodha users who do want Claude to place orders can set `"broker": "kite"` (Zerodha's official
 Kite MCP server, https://mcp.kite.trade/mcp): with `"paper": true` nothing is sent; with

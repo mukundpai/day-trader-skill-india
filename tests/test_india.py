@@ -3,6 +3,7 @@ rupees, the 15:15 flat-by and Zerodha Kite tickets. Offline: the chart is the sy
 RELIANCE.NS from india_fixture.py, built in memory. The US suite runs in the other files,
 unchanged, so both markets are covered."""
 
+import argparse
 import contextlib
 import datetime
 import io
@@ -42,6 +43,7 @@ facts = load_india("trader-analyst", "facts")
 deals = load("trader-pelosi", "deals")
 dash = load_india("trader-broker", "dashboard")
 hold = load_india("trader-broker", "holdings")
+bt = load_india("trader-timemachine", "backtest")
 ALL = (alerts, scan, entry, exit_, tm, size, check, ticket, news)
 
 
@@ -646,6 +648,20 @@ class Delivery(unittest.TestCase):
         self.assertEqual(hold.charges(28, 391.50, 381.85), 73.23)
         self.assertEqual(check.round_trip_charges(28, 391.50, 381.85, check.charge_rates({}, "delivery")), 73.23)
 
+    def test_the_dp_charge_under_100_rupees(self):
+        # Groww waives its Rs 16.50 on a sell under Rs 100; CDSL's Rs 3.50 + GST stays
+        small = hold.charges(1, 12.10, 12.07)
+        self.assertEqual(small, 4.19)                 # 3.50 + 18 % GST + paise of STT and brokerage
+        t = size.CHARGE_TABLES["groww_delivery"]
+        self.assertEqual(size.dp_charge(99.99, t), 3.5)
+        self.assertEqual(size.dp_charge(100, t), 20.0)
+        self.assertEqual(check.dp_charge(50, check.CHARGE_TABLES["groww_delivery"]), 3.5)
+        self.assertEqual(size.dp_charge(5000, size.CHARGE_TABLES["groww"]), 0.0)      # intraday: no DP
+
+    def test_a_delivery_override_starts_from_the_delivery_table(self):
+        r = size.charge_rates({"charges": "groww", "delivery_charges": {"dp_broker": 0}}, "delivery")
+        self.assertEqual((r["stt_buy_pct"], r["dp_broker"], r["dp_depository"]), (0.1, 0.0, 3.5))
+
     def test_size_check_and_sheet(self):
         self.plan()
         code, out, err = run(size, ["--write", "--now", "2026-12-18 15:10"])
@@ -742,6 +758,147 @@ class Delivery(unittest.TestCase):
         ser = scan.series_from_result(res)
         closes = [c for c in ser["c"]]
         self.assertEqual(scan.daily_trend(closes, closes[-1])["trend"], "up")
+
+
+class Backtest(unittest.TestCase):
+    """The whole system over past sessions: trade by trade, after Groww's charges."""
+
+    CFG = None
+
+    def setUp(self):
+        self.cfg = bt.rules_from({})
+
+    def opts(self, **kw):
+        o = {"trend": False, "index_filter": False, "min_order": 0.0, "stop": "or_mid", "target_r": 2.0,
+             "setup": "breakout", "hold_days": 10}
+        o.update(kw)
+        return argparse.Namespace(**o)
+
+    def day_bars(self, path):
+        """5-minute bars from 9:15: three for the range, then `path` as (high, low, close)."""
+        rng = [{"m": 555, "o": 100.0, "h": 100.8, "l": 100.0, "c": 100.5},
+               {"m": 560, "o": 100.5, "h": 101.0, "l": 100.2, "c": 100.6},
+               {"m": 565, "o": 100.6, "h": 100.9, "l": 100.4, "c": 100.7}]
+        bars, m = list(rng), 570
+        for h, lo, c in path:
+            bars.append({"m": m, "o": c, "h": h, "l": lo, "c": c})
+            m += 5
+        while m < 930:
+            bars.append({"m": m, "o": bars[-1]["c"], "h": bars[-1]["c"], "l": bars[-1]["c"], "c": bars[-1]["c"]})
+            m += 5
+        return bars
+
+    def daily_up(self, last, n=60):
+        days, out, p = fx.trading_days(n, last - datetime.timedelta(days=1)), {}, 80.0
+        for d in days:
+            p += 0.3
+            out[d] = {"date": d, "o": p, "h": p + 0.5, "l": p - 0.5, "c": p, "v": 1e6}
+        return out
+
+    def test_a_breakout_that_reaches_its_target(self):
+        day = fx.DAY
+        bars = self.day_bars([(101.6, 101.0, 101.5), (104.0, 101.4, 103.8)])
+        trades, _ = bt.orb_day(day, {"ABC.NS": ({day: bars}, self.daily_up(day))}, self.cfg, self.opts())
+        self.assertEqual(len(trades), 1)
+        t = trades[0]
+        self.assertEqual((t["entry"], t["stop"], t["target"], t["why"], t["in_m"]), (101.5, 100.5, 103.5, "target", 575))
+        self.assertEqual(t["qty"], 110)                    # 75 % of Rs 15,000 = Rs 11,250 / 101.50 (the position cap)
+        c = size.round_trip_charges(110, 101.5, 103.5, size.charge_rates(self.cfg))["total"]
+        self.assertEqual(t["gross"], 220.0)
+        self.assertEqual(t["net"], round(t["gross"] - c, 2))
+
+    def test_the_stop_counts_first_in_a_bar_that_touches_both(self):
+        day = fx.DAY
+        bars = self.day_bars([(101.6, 101.0, 101.5), (104.0, 100.0, 102.0)])
+        trades, _ = bt.orb_day(day, {"ABC.NS": ({day: bars}, self.daily_up(day))}, self.cfg, self.opts())
+        self.assertEqual((trades[0]["why"], trades[0]["exit"]), ("stop", 100.5))
+
+    def test_flat_by_and_the_filters(self):
+        day = fx.DAY
+        bars = self.day_bars([(101.6, 101.0, 101.5), (102.0, 101.2, 101.9)])
+        charts = {"ABC.NS": ({day: bars}, self.daily_up(day))}
+        t = bt.orb_day(day, charts, self.cfg, self.opts())[0][0]
+        self.assertEqual((t["why"], t["exit"], t["out_m"]), ("flat", 101.9, 915))
+        down_index = [{"m": m, "o": 100.0, "h": 100.0, "l": 99.0, "c": 99.5} for m in range(555, 930, 5)]
+        trades, skipped = bt.orb_day(day, charts, self.cfg, self.opts(index_filter=True), down_index)
+        self.assertEqual((trades, skipped["index"]), ([], 1))   # the Nifty under its open: sit out
+        falling = {d: dict(b, c=200 - b["c"]) for d, b in self.daily_up(day).items()}
+        trades, skipped = bt.orb_day(day, {"ABC.NS": ({day: bars}, falling)}, self.cfg, self.opts(trend=True))
+        self.assertEqual((trades, skipped["trend"]), ([], 1))
+        trades, _ = bt.orb_day(day, charts, self.cfg, self.opts(min_order=20000))
+        self.assertEqual(trades, [])                            # the order would be under Rs 20,000
+
+    def test_swing_sells_a_gap_at_the_open(self):
+        last = fx.DAY
+        days = fx.trading_days(64, last)
+        bars = {}
+        for i, d in enumerate(days[:60]):                       # sideways: no new 20-day closing high
+            q = 100.0 + (0.3 if i % 2 else 0.0)
+            bars[d] = {"date": d, "o": q, "h": q + 0.4, "l": q - 0.4, "c": q, "v": 1e6}
+        p = 100.3
+        bars[days[60]] = {"date": days[60], "o": p, "h": p + 3, "l": p, "c": p + 2.5, "v": 1e6}    # breakout close
+        bars[days[61]] = {"date": days[61], "o": p + 2.6, "h": p + 3, "l": p + 2, "c": p + 2.4, "v": 1e6}  # bought here
+        bars[days[62]] = {"date": days[62], "o": p - 4, "h": p - 3, "l": p - 5, "c": p - 4, "v": 1e6}  # gaps down
+        bars[days[63]] = {"date": days[63], "o": p - 4, "h": p - 3, "l": p - 5, "c": p - 4, "v": 1e6}
+        trades, still = bt.run_swing({"ABC.NS": bars}, self.cfg, self.opts(), days[0], last)
+        self.assertEqual(len(trades), 1)
+        t = trades[0]
+        self.assertEqual((t["in_date"], t["why"], t["exit"]), (days[61].isoformat(), "gap below stop", round(p - 4, 2)))
+        self.assertLess(t["exit"], t["stop"])                   # the gap filled past the stop, as it would live
+        self.assertEqual(t["net"], round(t["gross"] - size.round_trip_charges(
+            t["qty"], t["entry"], t["exit"], size.charge_rates(self.cfg, "delivery"))["total"], 2))
+
+    def test_the_numbers(self):
+        trades = [{"net": 100.0, "gross": 120.0, "charges": 20.0, "r": 1.0},
+                  {"net": -50.0, "gross": -30.0, "charges": 20.0, "r": -0.5},
+                  {"net": -80.0, "gross": -60.0, "charges": 20.0, "r": -0.8}]
+        s = bt.stats(trades)
+        self.assertEqual((s["trades"], s["won"], s["net"], s["charges"]), (3, 1, -30.0, 60.0))
+        self.assertEqual((s["profit_factor"], s["max_drawdown"], s["per_trade"]), (0.77, -130.0, -10.0))
+        self.assertIn("Too few trades", bt.verdict(s, 40))
+
+    def test_the_command_runs_offline(self):
+        d = tempfile.mkdtemp()
+        try:
+            for name, doc in (("ABC.NS.5m.json", fx.chart("ABC.NS")), ("ABC.NS.1d.json", fx.daily_chart("ABC.NS")),
+                              ("^NSEI.5m.json", fx.chart("^NSEI", seed=3))):
+                with open(os.path.join(d, name), "w") as fh:
+                    json.dump(doc, fh)
+            code, out, err = run(bt, ["orb", "--symbols", "ABC.NS", "--offline", d, "--days", "0", "--compare",
+                                      "--config", os.path.join(d, "none.json")])
+            self.assertEqual(code, 0, err)
+            self.assertIn("Backtest: opening-range breakout", out)
+            self.assertIn("+ trend + Nifty above its open:", out)
+            code, out, err = run(bt, ["swing", "--symbols", "ABC.NS", "--offline", d, "--years", "1", "--json",
+                                      "--config", os.path.join(d, "none.json")])
+            self.assertEqual(code, 0, err)
+            self.assertEqual(json.loads(out)["kind"], "swing")
+        finally:
+            shutil.rmtree(d)
+
+
+class RiskXray(unittest.TestCase):
+    def test_shares_add_up_and_pairs_are_found(self):
+        days = [datetime.date(2026, 10, 1) + datetime.timedelta(days=i) for i in range(40)]
+        import math
+        a = {d: 100 * (1 + 0.02 * math.sin(i)) for i, d in enumerate(days)}
+        b = {d: 50 * (1 + 0.018 * math.sin(i)) for i, d in enumerate(days)}        # moves with a
+        c = {d: 20 * (1 + 0.01 * math.cos(i * 1.7)) for i, d in enumerate(days)}
+        x = hold.risk_xray([{"symbol": "A", "qty": 10, "stop": 95}, {"symbol": "B", "qty": 10},
+                            {"symbol": "C", "qty": 25}], {"A": a, "B": b, "C": c})
+        self.assertAlmostEqual(sum(r["risk_share_pct"] for r in x["holdings"]), 100.0, delta=0.3)
+        self.assertEqual((x["together"][0]["a"], x["together"][0]["b"]), ("A", "B"))
+        self.assertEqual(x["without_stop"], ["B", "C"])
+        ra = [r for r in x["holdings"] if r["symbol"] == "A"][0]
+        self.assertEqual(ra["loss_at_stop"], round(max(0, a[days[-1]] - 95) * 10, 2))
+        text = "\n".join(hold.xray_lines(x))
+        self.assertIn("move together", text)
+        self.assertIn("No stop on B, C", text)
+
+    def test_too_little_history(self):
+        days = [datetime.date(2026, 10, 1) + datetime.timedelta(days=i) for i in range(10)]
+        with self.assertRaises(hold.HoldingsError):
+            hold.risk_xray([{"symbol": "A", "qty": 1}], {"A": {d: 1.0 + i for i, d in enumerate(days)}})
 
 
 class RupeeKeys(unittest.TestCase):
